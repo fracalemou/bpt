@@ -22,27 +22,47 @@
     {id:'tapis',label:'Tapis vert',c60:'#0b1a13',c30:'#1d3a2b',c10:'#f2c853'},
     {id:'cognac',label:'Cognac',c60:'#16110c',c30:'#3a2a18',c10:'#4fc3c8'},
     {id:'graphite',label:'Graphite',c60:'#111214',c30:'#2a2d33',c10:'#ff7a59'},
-    {id:'royal',label:'Violet royal',c60:'#150f26',c30:'#2e2156',c10:'#f2c853'}
+    {id:'royal',label:'Violet royal',c60:'#150f26',c30:'#2e2156',c10:'#f2c853'},
+    {id:'noel',label:'Noël ❄️',c60:'#0b1524',c30:'#26446e',c10:'#e9f2ff'} // 10.4.179 — Nuit enneigée (app-commun.css)
   ];
-  function currentTheme(){try{const t=localStorage.getItem('bpt-theme');return THEMES.some(x=>x.id===t)?t:'nuit';}catch(_e){return 'nuit';}}
-  function applyTheme(id){
+  // 10.4.179 — Période de Noël (1er déc. → 6 janv.) : thème Noël d'office, tant que le joueur n'a pas
+  // choisi lui-même un thème pendant cette période (clé propre à chaque saison de Noël).
+  // Hors période, le thème enregistré reprend (le thème Noël appliqué d'office n'est jamais enregistré).
+  // Même logique, en version courte, dans le script de démarrage d'index.html (évite un flash de couleurs).
+  function noelSeason(){const n=new Date(),m=n.getMonth();return (m===11||(m===0&&n.getDate()<=6))?(m===0?n.getFullYear()-1:n.getFullYear()):0;}
+  function noelPickKey(){const y=noelSeason();return y?`bpt-theme-noel-pick-${y}`:'';}
+  function currentTheme(){
+    try{
+      const k=noelPickKey();if(k&&!localStorage.getItem(k))return 'noel';
+      const t=localStorage.getItem('bpt-theme');return THEMES.some(x=>x.id===t)?t:'nuit';
+    }catch(_e){return noelSeason()?'noel':'nuit';}
+  }
+  function applyTheme(id,persist){
     const t=THEMES.find(x=>x.id===id)||THEMES[0];
     if(t.id==='nuit')document.documentElement.removeAttribute('data-bpt-theme');
     else document.documentElement.setAttribute('data-bpt-theme',t.id);
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content',t.c60);
-    try{localStorage.setItem('bpt-theme',t.id);}catch(_e){}
+    if(persist)try{localStorage.setItem('bpt-theme',t.id);const k=noelPickKey();if(k)localStorage.setItem(k,'1');}catch(_e){}
   }
+  // Neige du thème Noël : coupable par appareil.
+  function snowOff(){try{return localStorage.getItem('bpt-snow-off')==='1';}catch(_e){return false;}}
+  function applySnow(){document.documentElement.classList.toggle('bpt-no-snow',snowOff());}
+  const snowLabel=()=>snowOff()?'❄️ Neige : désactivée':'❄️ Neige : activée';
   function themeRow(){
     const cur=currentTheme();
     return `<div class="bpt-mp-row">
         <label>Thème de couleurs</label>
         <div class="bpt-mp-themes" role="radiogroup" aria-label="Thème de couleurs">${THEMES.map(t=>`<button type="button" class="bpt-mp-theme${t.id===cur?' is-active':''}" data-bpt-theme-pick="${t.id}" role="radio" aria-checked="${t.id===cur}"><span class="bpt-mp-swatch" style="background:linear-gradient(90deg,${t.c60} 0 60%,${t.c30} 60% 90%,${t.c10} 90%)" title="60 % ${t.c60} · 30 % ${t.c30} · 10 % ${t.c10}"></span>${esc(t.label)}</button>`).join('')}</div>
+        <button type="button" class="bpt-mp-snow" data-bpt-snow-toggle${cur==='noel'?'':' hidden'}>${snowLabel()}</button>
         <small class="bpt-mp-help">S’applique à cet appareil uniquement.</small>
       </div>`;
   }
   function bindThemes(box){
+    const snowBtn=box.querySelector('[data-bpt-snow-toggle]');
+    if(snowBtn)snowBtn.onclick=()=>{try{localStorage.setItem('bpt-snow-off',snowOff()?'0':'1');}catch(_e){}applySnow();snowBtn.textContent=snowLabel();};
     box.querySelectorAll('[data-bpt-theme-pick]').forEach(btn=>btn.onclick=()=>{
-      applyTheme(btn.dataset.bptThemePick);
+      applyTheme(btn.dataset.bptThemePick,true);
+      if(snowBtn)snowBtn.hidden=btn.dataset.bptThemePick!=='noel';
       box.querySelectorAll('[data-bpt-theme-pick]').forEach(b=>{const on=b===btn;b.classList.toggle('is-active',on);b.setAttribute('aria-checked',String(on));});
     });
   }
@@ -110,7 +130,7 @@
   }
   document.addEventListener('bpt-install-change',()=>render(true));
   function boot(){
-    applyTheme(currentTheme());
+    applyTheme(currentTheme());applySnow();
     render(true);
     const idEl=$('bptConnectedIdentity');
     idEl?.addEventListener('click',()=>{if(idEl.textContent.trim())openMyProfile();});
