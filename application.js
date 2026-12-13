@@ -7183,7 +7183,6 @@ document.querySelectorAll("nav button[data-view]").forEach(b=>{
 if($("addPlayerBtn")){
   $("addPlayerBtn").onclick=()=>{
     const n=$("newPlayer").value;
-if($("mergePlayersBtn"))$("mergePlayersBtn").onclick=mergePlayersByName;
     const result=addActivePlayer(n);
     if(!result.ok){alert(result.message);return;}
     if(result.existing)alert("Ce joueur existait déjà : il a été réactivé.");
@@ -7193,6 +7192,9 @@ if($("mergePlayersBtn"))$("mergePlayersBtn").onclick=mergePlayersByName;
     if(e.key==="Enter")$("addPlayerBtn").click();
   });
 }
+// 10.4.185 : bouton « Fusionner » branché au chargement (la ligne était placée par erreur DANS le clic
+// « Ajouter le joueur » : la fusion ne marchait qu'après avoir ajouté un joueur).
+if($("mergePlayersBtn"))$("mergePlayersBtn").onclick=mergePlayersByName;
 
 
 // Ajout rapide de joueurs depuis Nouvelle partie / Live
