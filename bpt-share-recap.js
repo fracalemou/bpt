@@ -1,4 +1,4 @@
-/* BPT 10.4.26 (10.4.177 : photo des vainqueurs cadrée en haut, têtes gardées) — Partage du bilan de partie (WhatsApp ou toute autre appli).
+/* BPT 10.4.26 (10.4.177 : têtes gardées ; 10.4.178 : JPEG 1620 px, aperçu avant envoi) — Partage du bilan de partie (WhatsApp ou toute autre appli).
    En tête de la fenêtre « Bilan de la soirée » :
    1. « Photo des vainqueurs » : prise de vue (téléphone) ou choix d'un fichier (PC) ;
    2. « Partager » : visuel du bilan (photo + classement complet avec éliminations)
@@ -80,7 +80,7 @@
   // Réduit une photo de téléphone (souvent 4000 px) pour un partage léger.
   async function shrinkPhoto(file){
     const img=await imageFromBlob(file);
-    const max=1600,sc=Math.min(1,max/Math.max(img.naturalWidth,img.naturalHeight));
+    const max=2160,sc=Math.min(1,max/Math.max(img.naturalWidth,img.naturalHeight)); // 10.4.178 : 1600 → 2160 px (visuel plus net)
     const c=document.createElement('canvas');c.width=Math.round(img.naturalWidth*sc);c.height=Math.round(img.naturalHeight*sc);
     c.getContext('2d').drawImage(img,0,0,c.width,c.height);
     const blob=await new Promise(res=>c.toBlob(b=>res(b),'image/jpeg',.88));
@@ -92,13 +92,17 @@
   function setFont(ctx,w,s){ctx.font=`${w} ${s}px ${FONT}`;}
   function ellipsis(ctx,text,maxW){if(ctx.measureText(text).width<=maxW)return text;let t=text;while(t.length>1&&ctx.measureText(t+'…').width>maxW)t=t.slice(0,-1);return t+'…';}
 
+  // 10.4.178 : dessin en coordonnées 1080 px, rendu à l'échelle S (1,5 → 1620 px de large,
+  // la taille que WhatsApp garde en qualité standard) pour un visuel net.
+  const RENDER_SCALE=1.5;
   function drawRecap(d,photo){
-    const W=1080,M=56;
-    const c=document.createElement('canvas');c.width=W;c.height=4400;
-    const ctx=c.getContext('2d');ctx.textBaseline='alphabetic';
+    const W=1080,M=56,S=RENDER_SCALE;
+    const c=document.createElement('canvas');c.width=Math.round(W*S);c.height=Math.round(4400*S);
+    const ctx=c.getContext('2d');ctx.scale(S,S);ctx.textBaseline='alphabetic';
     // fond
-    const bg=ctx.createLinearGradient(0,0,0,c.height);bg.addColorStop(0,'#0c1d18');bg.addColorStop(.5,'#0b2620');bg.addColorStop(1,'#0e1728');
-    ctx.fillStyle=bg;ctx.fillRect(0,0,W,c.height);
+    const H=4400;
+    const bg=ctx.createLinearGradient(0,0,0,H);bg.addColorStop(0,'#0c1d18');bg.addColorStop(.5,'#0b2620');bg.addColorStop(1,'#0e1728');
+    ctx.fillStyle=bg;ctx.fillRect(0,0,W,H);
     let y=0;
     // photo
     if(photo){
@@ -155,13 +159,15 @@
     ctx.textAlign='center';ctx.fillStyle='#6f8f86';setFont(ctx,600,24);ctx.fillText(SITE_URL.replace('https://',''),W/2,y);
     y+=40;
     // recadrage à la hauteur utile
-    const out=document.createElement('canvas');out.width=W;out.height=Math.min(c.height,Math.ceil(y));
+    const out=document.createElement('canvas');out.width=c.width;out.height=Math.min(c.height,Math.ceil(y*S));
     out.getContext('2d').drawImage(c,0,0);
     return out;
   }
 
   // ---------- Envoi ----------
-  const canvasBlob=c=>new Promise(res=>c.toBlob(b=>res(b),'image/png'));
+  // 10.4.178 : JPEG pour l'envoi (3 à 5 fois plus léger que le PNG, moins recompressé par WhatsApp) ;
+  // PNG seulement pour le presse-papiers du PC (seul format image accepté partout par le presse-papiers).
+  const canvasBlob=(c,type='image/jpeg')=>new Promise(res=>c.toBlob(b=>res(b),type,type==='image/jpeg'?.9:undefined));
   function toast(msg){
     const t=document.createElement('div');t.textContent=msg;
     t.style.cssText='position:fixed;left:50%;bottom:96px;transform:translateX(-50%);z-index:2147483000;max-width:min(92vw,560px);text-align:center;background:#163d33;color:#fff;padding:12px 18px;border-radius:14px;font:700 15px system-ui;box-shadow:0 8px 24px rgba(0,0,0,.45)';
@@ -177,14 +183,16 @@
   }
   async function buildImage(rows){
     const d=recapData(rows);const photo=await loadGamePhoto(rows);
-    return {d,blob:await canvasBlob(drawRecap(d,photo)),name:`BPT-partie-${d.game||'bilan'}.png`};
+    const canvas=drawRecap(d,photo);
+    return {d,canvas,blob:await canvasBlob(canvas),name:`BPT-partie-${d.game||'bilan'}.jpg`};
   }
 
   // Menu de partage natif (téléphone, et PC Windows avec l'application WhatsApp installée) :
   // il ne reste qu'à choisir WhatsApp puis le groupe. Sinon : visuel copié + WhatsApp Web.
-  async function shareNative(rows){
-    const {d,blob,name}=await buildImage(rows);const text=recapText(d);
-    const file=new File([blob],name,{type:'image/png'});
+  // 10.4.178 : reçoit le visuel déjà préparé (aperçu) → le partage part tout de suite au clic.
+  async function shareNative(rows,pre){
+    const {d,blob,name,canvas}=pre||await buildImage(rows);const text=recapText(d);
+    const file=new File([blob],name,{type:'image/jpeg'});
     if(navigator.canShare&&navigator.canShare({files:[file]})){
       try{
         // Le visuel contient déjà tout le classement : on envoie l'image seule.
@@ -199,17 +207,44 @@
       location.href='https://wa.me/?text='+encodeURIComponent(text);
       return;
     }
-    await sharePC(rows,{blob,d});
+    await sharePC(rows,{blob,d,name,canvas});
   }
   async function sharePC(rows,pre){
-    const {d,blob,name}=pre?{...pre,name:`BPT-partie-${pre.d.game||'bilan'}.png`}:await buildImage(rows);
-    const copied=await copyImage(blob);
+    const {d,blob,name,canvas}=pre||await buildImage(rows);
+    let copied=false;
+    try{copied=await copyImage(await canvasBlob(canvas,'image/png'));}catch(_e){}
     if(!copied)downloadBlob(blob,name);
     window.open('https://web.whatsapp.com/','_blank','noopener');
     const tip=/firefox/i.test(navigator.userAgent||'')?' Astuce : avec Chrome ou Edge, il suffit de choisir le groupe (pas de Ctrl + V).':'';
     toast((copied
       ?'Visuel du bilan copié. Dans WhatsApp, ouvrez le groupe BPT puis faites Ctrl + V et Envoyer.'
       :'Visuel téléchargé. Dans WhatsApp, ouvrez le groupe BPT et joignez l’image téléchargée.')+tip);
+  }
+
+  // ---------- Aperçu avant envoi (10.4.178) ----------
+  // Le visuel final s'affiche en grand ; « Envoyer » part tout de suite (visuel déjà prêt),
+  // « Changer la photo » rouvre l'appareil photo / le choix de fichier.
+  function openPreview(rows,pre,onChangePhoto){
+    document.getElementById('bptSharePreview')?.remove();
+    const ov=document.createElement('div');ov.id='bptSharePreview';
+    ov.style.cssText='position:fixed;inset:0;z-index:2147482000;background:rgba(4,10,8,.92);display:flex;flex-direction:column;align-items:center;padding:14px 12px calc(14px + env(safe-area-inset-bottom));gap:12px';
+    const head=document.createElement('div');head.textContent='Aperçu du visuel envoyé';
+    head.style.cssText='color:#f2c853;font:800 16px system-ui;flex:none';
+    const box=document.createElement('div');box.style.cssText='flex:1 1 auto;min-height:0;width:100%;max-width:560px;overflow:auto;border-radius:12px;background:#0c1d18;-webkit-overflow-scrolling:touch';
+    const img=document.createElement('img');img.alt='Aperçu du bilan';img.src=URL.createObjectURL(pre.blob);
+    img.style.cssText='display:block;width:100%;height:auto';box.append(img);
+    const acts=document.createElement('div');acts.style.cssText='flex:none;display:flex;gap:8px;flex-wrap:wrap;justify-content:center;width:100%;max-width:560px';
+    const mk=(txt,bg,fg)=>{const b=document.createElement('button');b.type='button';b.textContent=txt;
+      b.style.cssText=`flex:1 1 150px;min-height:48px;border:0;border-radius:12px;font:800 15px system-ui;cursor:pointer;background:${bg};color:${fg}`;return b;};
+    const send=mk('📤 Envoyer','#25d366','#06331b');
+    const change=mk('📷 Changer la photo','#22392f','#ffffff');
+    const cancel=mk('Annuler','transparent','#b9d3cb');cancel.style.border='1px solid #3a5248';
+    const close=()=>{URL.revokeObjectURL(img.src);ov.remove();};
+    send.addEventListener('click',async()=>{send.disabled=true;try{await shareNative(rows,pre);close();}finally{send.disabled=false;}});
+    change.addEventListener('click',()=>{close();onChangePhoto?.();});
+    cancel.addEventListener('click',close);
+    ov.addEventListener('click',e=>{if(e.target===ov)close();});
+    acts.append(send,change,cancel);ov.append(head,box,acts);document.body.append(ov);
   }
 
   // ---------- Barre de partage ----------
@@ -239,11 +274,21 @@
       }
       catch(_e){toast('Photo illisible, essayez-en une autre.');photoBtn.textContent='📷 Photo des vainqueurs';}
       finally{photoBtn.disabled=false;input.value='';}
+      // 10.4.178 : photo changée depuis l'aperçu → l'aperçu se rouvre avec la nouvelle photo
+      if(reopenPreview&&chosenPhoto){reopenPreview=false;try{openPreview(rows,await buildImage(rows),changeFromPreview);}catch(_e){}}
     });
+    let reopenPreview=false;
+    const changeFromPreview=()=>{reopenPreview=true;input.click();};
 
     const main=document.createElement('button');main.type='button';main.className='btn bpt-share-main';
     main.textContent='📤 Envoyer sur WhatsApp';
-    main.addEventListener('click',async()=>{main.disabled=true;try{await shareNative(rows);}finally{main.disabled=false;}});
+    // 10.4.178 : le bouton prépare le visuel et l'affiche en aperçu ; l'envoi se fait depuis l'aperçu.
+    main.addEventListener('click',async()=>{
+      main.disabled=true;const label=main.textContent;main.textContent='Préparation du visuel…';
+      try{openPreview(rows,await buildImage(rows),changeFromPreview);}
+      catch(e){console.warn('BPT aperçu',e);await shareNative(rows);}
+      finally{main.disabled=false;main.textContent=label;}
+    });
 
     steps.append(input,photoBtn,thumb,main);
     bar.append(steps);
@@ -258,5 +303,5 @@
   }
   if(!install())document.addEventListener('DOMContentLoaded',install);
 
-  window.BPTShareRecap={recapData,recapText,drawRecap,loadGamePhoto,buildImage,shareNative};
+  window.BPTShareRecap={recapData,recapText,drawRecap,loadGamePhoto,buildImage,shareNative,openPreview};
 })();
