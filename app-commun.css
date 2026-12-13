@@ -73,3 +73,5 @@ html[data-bpt-theme="noel"]:not(.bpt-no-snow) body::after{box-shadow:34.0vw 42.6
 .bpt-bingo-news-row.is-flag b{color:var(--bpt-gold,#f2c853)}
 /* 10.4.182 — fenêtres de l'appli : retours à la ligne des messages respectés (fusion de joueurs…) */
 #bptModalMessage{white-space:pre-line}
+/* 10.4.183 — fenêtre de confirmation de l'appli toujours au premier plan (y compris au-dessus du Live plein écran) */
+#bptModalBackdrop{z-index:2147483646!important}

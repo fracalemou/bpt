@@ -111,7 +111,7 @@
       <div class="bpt-mp-row bpt-mp-logout"><button type="button" class="btn ghost" id="bptMyLogoutBtn">⏻ Se déconnecter</button>
         <small class="bpt-mp-help">Votre code sera redemandé à la prochaine connexion sur cet appareil.</small></div>`;
     bindThemes(box);bindInstall();
-    $('bptMyLogoutBtn').onclick=async()=>{if(!confirm('Se déconnecter de BPT sur cet appareil ?'))return;await api()?.logoutIdentity?.();lastSig='';render(true);};
+    $('bptMyLogoutBtn').onclick=async()=>{if(!await (window.bptAsk||(m=>Promise.resolve(confirm(m))))('Se déconnecter de BPT sur cet appareil ?','Se déconnecter'))return;await api()?.logoutIdentity?.();lastSig='';render(true);};
     $('bptMyNickSave').onclick=async()=>{
       const btn=$('bptMyNickSave'),st=$('bptMyNickStatus'),val=$('bptMyNick').value;
       btn.disabled=true;st.textContent='Enregistrement…';

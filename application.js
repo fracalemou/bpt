@@ -102,6 +102,14 @@ function bptConfirm(message,title="Confirmation",confirmText="Confirmer"){
 function bptMessage(message,title="Information"){
   return bptDialog({title,message,confirmText:"OK"});
 }
+// 10.4.183 — Confirmation dans la fenêtre de l'appli, à utiliser partout à la place de confirm() :
+// la boîte native du navigateur peut ne jamais s'afficher (appli installée, « empêcher d'autres boîtes
+// de dialogue ») et l'action est alors annulée sans message. Repli sur confirm() si la fenêtre manque.
+function bptAsk(message,confirmText="Confirmer",title="Confirmation"){
+  if(!document.getElementById("bptModalBackdrop"))return Promise.resolve(window.confirm(message));
+  return bptConfirm(message,title,confirmText);
+}
+window.bptAsk=bptAsk;
 
 function clone(o){return JSON.parse(JSON.stringify(o));}
 
@@ -3403,7 +3411,7 @@ async function saveGamePhoto(gameNo,file,seasonKey=null){
   catch(e){setCloudStatus("offline","Photo non sauvegardée",firebasePhotoErrorMessage(e));alert(firebasePhotoErrorMessage(e));}
 }
 async function deleteGamePhoto(gameNo,seasonKey=null){
-  const key=gamePhotoKey(gameNo,seasonKey); if(!confirm("Retirer la photo de cette partie ?"))return;
+  const key=gamePhotoKey(gameNo,seasonKey); if(!await bptAsk("Retirer la photo de cette partie ?","Retirer"))return;
   try{if(!await ensureGamePhotoStorageClient())throw new Error("Firebase indisponible.");const dbx=window.bptFirebaseDb?.();await dbx.ref(gamePhotoFirebasePath(gameNo,seasonKey)).remove();delete firebasePhotoCache[key];firebasePhotoRequested.delete(key);delete ensureGamePhotos()[key];saveLocalOnly();setCloudStatus("ok","Photo retirée","La photo n’est plus affichée dans BPT.");renderLatestGame();}
   catch(e){setCloudStatus("offline","Suppression impossible",firebasePhotoErrorMessage(e));alert(firebasePhotoErrorMessage(e));}
 }
@@ -5530,7 +5538,7 @@ function renderPlayers(){
     const resetBtn=row.querySelector('.player-code-reset-btn'),resetStatus=row.querySelector('.player-code-reset-status');
     resetBtn.onclick=async()=>{
       if(!settingsUnlocked)return;
-      if(!confirm(`Réinitialiser le code personnel de « ${oldName} » ?\n\nÀ sa prochaine connexion, ce joueur devra créer un nouveau code à 4 chiffres.`))return;
+      if(!await bptAsk(`Réinitialiser le code personnel de « ${oldName} » ?\n\nÀ sa prochaine connexion, ce joueur devra créer un nouveau code à 4 chiffres.`))return;
       resetBtn.disabled=true;resetStatus.textContent='Réinitialisation…';
       try{
         if(!window.BPTLive3?.resetPlayerProfileCode)throw new Error('Connexion indisponible. Réessayez.');
@@ -5599,9 +5607,10 @@ async function renamePlayerInline(oldName,input,button){
     return;
   }
 
-  if(!confirm(
+  if(!await bptAsk(
     `Renommer « ${oldName} » en « ${newName} » ?\n\n`+
-    `Le nouveau nom remplacera l’ancien dans tout l’historique et dans les champs « Éliminé par ».`
+    `Le nouveau nom remplacera l’ancien dans tout l’historique et dans les champs « Éliminé par ».`,
+    "Renommer"
   )){
     input.value=oldName;
     return;
@@ -6738,10 +6747,11 @@ async function resetFullHistory(){
     return;
   }
 
-  const confirm1=confirm(
+  const confirm1=await bptAsk(
     `Réinitialiser complètement l'historique BPT ?\n\n`+
     `${games.length} partie${games.length>1?"s":""} seront supprimée${games.length>1?"s":""}.\n`+
-    `Le classement, les statistiques et les kills seront remis à zéro.`
+    `Le classement, les statistiques et les kills seront remis à zéro.`,
+    "Continuer"
   );
   if(!confirm1)return;
 
@@ -6804,7 +6814,7 @@ async function deleteCorrectionGame(){
     ? `Partie #${current} du ${rows[0].date||""}${rows[0].location?" — "+rows[0].location:""}`
     : `Partie #${current}`;
 
-  if(!confirm(`Supprimer définitivement ${label} ?\n\nLe classement, le dashboard, les kills et les statistiques seront recalculés.`)){
+  if(!await bptAsk(`Supprimer définitivement ${label} ?\n\nLe classement, le dashboard, les kills et les statistiques seront recalculés.`,"Supprimer")){
     return;
   }
 
@@ -6888,7 +6898,7 @@ function authorizeFullReset(description){
 }
 async function resetOriginalData(){
   if(!settingsUnlocked)return;
-  if(!confirm("Réinitialiser toutes les données avec celles du classeur Excel d'origine ?"))return;
+  if(!await bptAsk("Réinitialiser toutes les données avec celles du classeur Excel d'origine ?","Continuer"))return;
   if(!await authorizeFullReset('Remplacer toutes les données par celles du classeur Excel d’origine ?'))return;
   if(!settingsUnlocked)return;
   db=clone(SEED);cloudHistoryReplaceOnce=true;saveDB();renderAll();showView('dashboard');
@@ -6984,8 +6994,8 @@ function restoreInput(input){const f=input.files[0];if(!f)return;const rd=new Fi
 if($("restoreInput"))$("restoreInput").onchange=e=>restoreInput(e.target);if($("restoreInput2"))$("restoreInput2").onchange=e=>restoreInput(e.target);
 $("resetDataBtn").onclick=resetOriginalData;
 
-$("correctionGameSelect").onchange=()=>{
-  if(correctionFormDirty && !confirm("Abandonner les modifications non enregistrées de cette partie ?")){
+$("correctionGameSelect").onchange=async()=>{
+  if(correctionFormDirty && !await bptAsk("Abandonner les modifications non enregistrées de cette partie ?","Abandonner")){
     return;
   }
   setCorrectionDirty(false);

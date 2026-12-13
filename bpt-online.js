@@ -166,7 +166,7 @@
     if(started)setRunning(id,true);
   }
   async function removeTable(id){
-    if(!confirm("Supprimer cette table ?"))return;
+    if(!await (window.bptAsk||(m=>Promise.resolve(confirm(m))))("Supprimer cette table ?","Supprimer"))return;
     // Partie terminée : l historique des mains et du chat est gardé (il sert au bilan) ; sinon il part avec la table.
     const keep=tables[id]?.status==="finished";
     await (await db()).ref(`${ROOT}/${id}`).remove();if(!keep){(await db()).ref(`${HANDS_ROOT}/${id}`).remove().catch(()=>{});(await db()).ref(`${CHATLOG_ROOT}/${id}`).remove().catch(()=>{});(await db()).ref(`${PLOG_ROOT}/${id}`).remove().catch(()=>{});}
@@ -808,7 +808,7 @@
       const nav=view.querySelector(".lg-nav");nav?nav.after(box):view.prepend(box);
       box.addEventListener("click",async e=>{
         const del=e.target.closest("[data-ol-hist-del]");
-        if(del){e.preventDefault();if(!confirm("Supprimer cette partie en ligne hors classement ?\n\nCela ne change rien au classement."))return;
+        if(del){e.preventDefault();if(!await (window.bptAsk||(m=>Promise.resolve(confirm(m))))("Supprimer cette partie en ligne hors classement ?\n\nCela ne change rien au classement."))return;
           try{await (await db()).ref(`${HIST_ROOT}/${del.dataset.olHistDel}`).remove();(await db()).ref(`${HANDS_ROOT}/${del.dataset.olHistDel}`).remove().catch(()=>{});(await db()).ref(`${CHATLOG_ROOT}/${del.dataset.olHistDel}`).remove().catch(()=>{});(await db()).ref(`${PLOG_ROOT}/${del.dataset.olHistDel}`).remove().catch(()=>{});}catch(err){alert("Suppression impossible : "+(err.message||err));}return;}
         const open=e.target.closest("[data-ol-hist]");
         if(open){const g=unranked[open.dataset.olHist];if(g&&Array.isArray(g.rows))window.showEndGameSummary(g.rows);}
@@ -1617,7 +1617,7 @@
       if(b.hasAttribute("data-ol-admin-refresh"))return adminRender();
       if(b.hasAttribute("data-ol-admin-clean")){
         const g=adminRows.filter(x=>x.ghost);if(!g.length)return;
-        if(!confirm(`Nettoyer ${g.length} partie(s) fantôme(s) ou abandonnée(s) ?\n\n${g.map(x=>`• ${x.state} — ${x.host} (${x.names.length} j.)`).join("\n")}\n\nCela ne change rien au classement.`))return;
+        if(!await (window.bptAsk||(m=>Promise.resolve(confirm(m))))(`Nettoyer ${g.length} partie(s) fantôme(s) ou abandonnée(s) ?\n\n${g.map(x=>`• ${x.state} — ${x.host} (${x.names.length} j.)`).join("\n")}\n\nCela ne change rien au classement.`))return;
         b.disabled=true;try{for(const x of g)await adminDelete(x);}catch(err){alert("Nettoyage incomplet : "+(err.message||err));}
         return adminRender();
       }
@@ -1627,7 +1627,7 @@
         +(live?`\n\n⚠️ ${x.names.length} joueurs sont à la table : la partie s'arrêtera pour eux.`:"")
         +(x.t?.status==="finished"?"\n\nL'historique des mains et du chat est conservé pour le bilan.":"")
         +"\n\nCela ne change rien au classement.";
-      if(!confirm(msg))return;
+      if(!await (window.bptAsk||(m=>Promise.resolve(confirm(m))))(msg,"Supprimer"))return;
       b.disabled=true;try{await adminDelete(x);}catch(err){alert("Suppression impossible : "+(err.message||err));}
       adminRender();
     });

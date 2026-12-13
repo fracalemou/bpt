@@ -407,7 +407,7 @@
     dlg.querySelector('[data-back-stacks]')?.addEventListener('click',()=>openStackTracking());
     dlg.querySelector('[data-del-last]')?.addEventListener('click',async e=>{
       const prev=hist.length>1?hist[hist.length-2]:null;
-      if(!confirm(`Supprimer ton dernier relevé (${fmt(last.total)} jetons, niveau ${last.level||'—'}) ?\n${prev?`Ton stack affiché redeviendra ${fmt(prev.total)} (relevé précédent).`:'Tu n’auras plus aucun relevé pour cette partie.'}`))return;
+      if(!await (window.bptAsk||(m=>Promise.resolve(confirm(m))))(`Supprimer ton dernier relevé (${fmt(last.total)} jetons, niveau ${last.level||'—'}) ?\n${prev?`Ton stack affiché redeviendra ${fmt(prev.total)} (relevé précédent).`:'Tu n’auras plus aucun relevé pour cette partie.'}`))return;
       const b=e.currentTarget;b.disabled=true;
       try{await store.remove(last.id);}
       catch(err){b.disabled=false;alert('Suppression impossible : '+(err?.message||'connexion indisponible'));}
@@ -500,7 +500,7 @@
         dlg.innerHTML=`<button class="bpt484-close" data-modal-close>×</button><h2>${esc(lastOut.name)} · dernière élimination</h2><p style="color:#9fb4af;margin-top:-4px">Choisissez l’action à effectuer sur cette élimination.</p><div class="bpt484-row"><span>Éliminé par</span><b>${esc(lastOut.killer||'—')}</b></div><div class="bpt484-row"><span>Niveau</span><b>${Number(lastOut.outLevel)||'—'}</b></div><div class="bpt484-btnrow"><button data-correct-elim>Corriger l’élimination</button><button class="bpt484-danger-action" data-undo-elim>Annuler l’élimination</button></div>`;
         dlg.querySelector('[data-modal-close]')?.addEventListener('click',closeModal);
         dlg.querySelector('[data-undo-elim]')?.addEventListener('click',async()=>{
-          if(!confirm(`Annuler l’élimination de ${lastOut.name} et le remettre en jeu ?`))return;
+          if(!await (window.bptAsk||(m=>Promise.resolve(confirm(m))))(`Annuler l’élimination de ${lastOut.name} et le remettre en jeu ?`,'Remettre en jeu'))return;
           await api()?.undoLastElimination?.();closeModal();setTimeout(sync,180);
         });
         dlg.querySelector('[data-correct-elim]')?.addEventListener('click',()=>{

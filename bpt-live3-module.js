@@ -2795,7 +2795,7 @@ function connectionDeviceLabel(){
       return;
     }
 
-    if(!confirm(`Annuler la sortie de ${last.name} ?`))return;
+    if(!await (window.bptAsk||(m=>Promise.resolve(confirm(m))))(`Annuler la sortie de ${last.name} ?`,'Annuler la sortie'))return;
 
     await ownerTransaction(s=>{
       if(s.publishedToHistory)return s;
@@ -3078,7 +3078,7 @@ function connectionDeviceLabel(){
 
   async function endLive(){
     if(!isOwner())return;
-    if(!confirm("Terminer ce Live sans publier de résultat ?\n\nLa publication dans l’historique est automatique lorsqu’un vainqueur est déterminé."))return;
+    if(!await (window.bptAsk||(m=>Promise.resolve(confirm(m))))("Terminer ce Live sans publier de résultat ?\n\nLa publication dans l’historique est automatique lorsqu’un vainqueur est déterminé."))return;
     await ownerTransaction(s=>{
       if(s.running&&s.runStartedAt){
         const now=Date.now();

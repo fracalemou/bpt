@@ -425,7 +425,7 @@
     $('bptStackHist').addEventListener('click',async event=>{
       const take=event.target.closest('[data-hr]'),del=event.target.closest('[data-hd]');
       const hist=historyGet();
-      if(del){const id=del.dataset.hd;if(!confirm('Supprimer ce relevé synchronisé ?'))return;del.disabled=true;
+      if(del){const id=del.dataset.hd;if(!await (window.bptAsk||(m=>Promise.resolve(confirm(m))))('Supprimer ce relevé synchronisé ?','Supprimer'))return;del.disabled=true;
         try{await root.BPTStackSync.remove(id);}catch(e){alert('Suppression impossible : '+(e.message||'connexion indisponible'));del.disabled=false;}return;}
       if(take){const entry=hist.find(x=>x.id===take.dataset.hr);if(entry){startManual();editingIndex=entry.id;refreshLastButton();applyCounts(compatibleCounts(entry.counts));status('Modification de ce relevé : valide pour synchroniser la correction.');}}
     });

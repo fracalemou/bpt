@@ -314,7 +314,7 @@
         sec.querySelector('[data-ag-resp-open]')?.addEventListener('click',()=>{respEditId=x.id;renderPanel();});
         sec.querySelector('[data-ag-resp-close]')?.addEventListener('click',()=>{respEditId='';renderPanel();});
         sec.querySelectorAll('[data-ag-set]').forEach(b=>b.addEventListener('click',()=>setResponseFor(x,b.dataset.agSet,b.dataset.agSetChoice||null)));
-        sec.querySelector('[data-ag-ev-del]')?.addEventListener('click',()=>{if(confirm('Supprimer cette partie de l’agenda ? Les réponses seront perdues.'))removeEvent(x);});});
+        sec.querySelector('[data-ag-ev-del]')?.addEventListener('click',async()=>{if(await (window.bptAsk||(m=>Promise.resolve(confirm(m))))('Supprimer cette partie de l’agenda ? Les réponses seront perdues.','Supprimer'))removeEvent(x);});});
       box.querySelector('[data-ag-back]')?.addEventListener('click',()=>{selectedIso='';render();});
       box.querySelector('[data-ag-add-other]')?.addEventListener('click',()=>{editing='new';addMode=missing;renderPanel();});
       return;
@@ -403,7 +403,7 @@
       box.querySelector('[data-ag-edit]')?.addEventListener('click',()=>{homeMode='form';renderHome(true);});
       box.querySelector('[data-ag-new]')?.addEventListener('click',()=>{homeMode='new';renderHome(true);});
       box.querySelector('[data-ag-resp-home]')?.addEventListener('click',()=>{selectedIso=e.date;editing=false;respEditId=e.id;const d=new Date(`${e.date}T12:00:00`);cursor=new Date(d.getFullYear(),d.getMonth(),1);openAgenda();});
-      box.querySelector('[data-ag-del]')?.addEventListener('click',()=>{if(confirm('Supprimer cette partie ? Les réponses seront perdues.'))removeEvent(e);});
+      box.querySelector('[data-ag-del]')?.addEventListener('click',async()=>{if(await (window.bptAsk||(m=>Promise.resolve(confirm(m))))('Supprimer cette partie ? Les réponses seront perdues.','Supprimer'))removeEvent(e);});
     }
     box.querySelector('[data-ag-propose]')?.addEventListener('click',()=>{homeMode='new';renderHome(true);});
     box.querySelectorAll('[data-ag-also]').forEach(b=>b.addEventListener('click',()=>{selectedIso=b.dataset.agAlso;editing=false;const d=new Date(`${selectedIso}T12:00:00`);cursor=new Date(d.getFullYear(),d.getMonth(),1);openAgenda();}));
