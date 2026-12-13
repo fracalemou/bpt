@@ -3135,11 +3135,12 @@ async function forceLive3Takeover(){
     return;
   }
 
-  const code=prompt("Aucune réponse depuis 30 secondes.\\n\\nSaisissez le code BPT pour forcer la reprise :","");
+  // 10.4.184 : code saisi dans la fenêtre de l'appli (prompt() du navigateur pouvait être bloqué)
+  const code=await (window.bptPrompt||((m,t,c)=>Promise.resolve(prompt(m,''))))("Aucune réponse de l’organisateur depuis 30 secondes.\n\nSaisissez le code BPT pour forcer la reprise du Live :","Reprendre le Live","Reprendre",{placeholder:"Code BPT"});
   if(code===null)return;
 
   if(String(code).trim().toLowerCase()!==LIVE3_FORCE_CODE){
-    alert("Code BPT incorrect.");
+    await (window.bptMessage||(m=>Promise.resolve(alert(m))))("Code BPT incorrect.","Reprendre le Live");
     return;
   }
 

@@ -506,9 +506,10 @@
     if(t0?.takeoverRequest?.name===name){ // demande déjà envoyée : reprise forcée possible après 30 s
       const left=Math.ceil((TAKEOVER_MS-(srvNow()-Number(t0.takeoverRequest.at||0)))/1000);
       if(left>0){alert(`L’organisateur a encore ${left} s pour répondre.`);return;}
-      const code=prompt("Aucune réponse depuis 30 secondes.\n\nSaisissez le code BPT pour forcer la reprise :","");
+      // 10.4.184 : code saisi dans la fenêtre de l'appli (prompt() du navigateur pouvait être bloqué)
+      const code=await (window.bptPrompt||((m,t,c)=>Promise.resolve(prompt(m,''))))("Aucune réponse de l’organisateur depuis 30 secondes.\n\nSaisissez le code BPT pour forcer la reprise de la table :","Reprendre la table","Reprendre",{placeholder:"Code BPT"});
       if(code===null)return;
-      if(String(code).trim().toLowerCase()!==FORCE_CODE){alert("Code BPT incorrect.");return;}
+      if(String(code).trim().toLowerCase()!==FORCE_CODE){await (window.bptMessage||(m=>Promise.resolve(alert(m))))("Code BPT incorrect.","Reprendre la table");return;}
       await tx(id,t=>{if(t.takeoverRequest?.name!==name)return false;t.host=name;t.takeoverRequest=null;});
       return;
     }

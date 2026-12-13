@@ -48,7 +48,8 @@ document.addEventListener("DOMContentLoaded",()=>{
 });
 
 
-function bptDialog({title="Information",message="",confirmText="OK",cancelText=null,danger=false}={}){
+// 10.4.184 : option input → champ de saisie dans la fenêtre ; la promesse rend alors le texte saisi, ou null si annulé.
+function bptDialog({title="Information",message="",confirmText="OK",cancelText=null,danger=false,input=null}={}){
   return new Promise(resolve=>{
     const backdrop=$("bptModalBackdrop");
     const titleEl=$("bptModalTitle");
@@ -57,7 +58,7 @@ function bptDialog({title="Information",message="",confirmText="OK",cancelText=n
     const confirmBtn=$("bptModalConfirmBtn");
 
     if(!backdrop || !titleEl || !messageEl || !cancelBtn || !confirmBtn){
-      resolve(true);
+      resolve(input?window.prompt(message,input.value||""):true);
       return;
     }
 
@@ -68,12 +69,25 @@ function bptDialog({title="Information",message="",confirmText="OK",cancelText=n
     cancelBtn.style.display=cancelText?"inline-block":"none";
 
     confirmBtn.className=danger?"btn danger":"btn";
+    backdrop.querySelector(".bpt-modal-input")?.remove();
+    let field=null;
+    if(input){
+      field=document.createElement("input");
+      field.className="bpt-modal-input";field.type=input.type||"text";field.value=input.value||"";
+      field.placeholder=input.placeholder||"";field.autocomplete="off";field.spellcheck=false;
+      field.setAttribute("autocapitalize",input.autocapitalize||"none");field.setAttribute("autocorrect","off");
+      if(input.inputMode)field.inputMode=input.inputMode;
+      field.setAttribute("aria-label",input.label||title);
+      messageEl.after(field);
+    }
     backdrop.style.display="flex";
 
     let settled=false;
-    const finish=value=>{
+    const finish=ok=>{
       if(settled)return;
       settled=true;
+      const value=field?(ok?field.value:null):ok;
+      field?.remove();
       backdrop.style.display="none";
       confirmBtn.onclick=null;
       cancelBtn.onclick=null;
@@ -91,9 +105,14 @@ function bptDialog({title="Information",message="",confirmText="OK",cancelText=n
     cancelBtn.onclick=()=>finish(false);
     backdrop.onclick=e=>{if(e.target===backdrop && cancelText)finish(false);};
     document.addEventListener("keydown",onKey);
-    setTimeout(()=>confirmBtn.focus(),0);
+    setTimeout(()=>(field||confirmBtn).focus(),0);
   });
 }
+// Saisie dans la fenêtre de l'appli (remplace prompt() du navigateur, qui peut être bloqué).
+function bptPrompt(message,title="Saisie",confirmText="Valider",opts={}){
+  return bptDialog({title,message,confirmText,cancelText:"Annuler",input:{...opts}});
+}
+window.bptPrompt=bptPrompt;window.bptMessage=bptMessage;
 
 function bptConfirm(message,title="Confirmation",confirmText="Confirmer"){
   return bptDialog({title,message,confirmText,cancelText:"Annuler",danger:true});
@@ -6755,14 +6774,14 @@ async function resetFullHistory(){
   );
   if(!confirm1)return;
 
-  const typed=prompt(
-    "CONFIRMATION DÉFINITIVE\n\n"+
+  const typed=await bptPrompt(
     "Cette action supprimera l'historique partagé pour tous les utilisateurs.\n\n"+
-    "Pour confirmer, tapez exactement : SUPPRIMER"
+    "Pour confirmer, tapez exactement : SUPPRIMER",
+    "Confirmation définitive","Supprimer",{placeholder:"SUPPRIMER",autocapitalize:"characters"}
   );
   if(typed===null)return;
   if(String(typed).trim()!=="SUPPRIMER"){
-    alert("RAZ annulée : le mot SUPPRIMER n'a pas été saisi exactement.");
+    await bptMessage("RAZ annulée : le mot SUPPRIMER n'a pas été saisi exactement.","Remise à zéro");
     return;
   }
 

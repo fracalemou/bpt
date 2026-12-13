@@ -75,3 +75,6 @@ html[data-bpt-theme="noel"]:not(.bpt-no-snow) body::after{box-shadow:34.0vw 42.6
 #bptModalMessage{white-space:pre-line}
 /* 10.4.183 — fenêtre de confirmation de l'appli toujours au premier plan (y compris au-dessus du Live plein écran) */
 #bptModalBackdrop{z-index:2147483646!important}
+/* 10.4.184 — champ de saisie de la fenêtre de l'appli (code BPT, mot SUPPRIMER…) */
+.bpt-modal-input{display:block;width:100%;box-sizing:border-box;margin:12px 0 4px;min-height:46px;padding:10px 14px;border-radius:12px;border:1px solid var(--bpt-line,#2c3a5a);background:var(--bpt-bg2,#141b30);color:var(--bpt-text,#fff);font:700 17px system-ui,sans-serif;letter-spacing:.04em}
+.bpt-modal-input:focus{outline:2px solid var(--bpt-gold,#f2c853);outline-offset:1px}
