@@ -1,4 +1,4 @@
-/* BPT 10.4.26 — Partage du bilan de partie (WhatsApp ou toute autre appli).
+/* BPT 10.4.26 (10.4.177 : photo des vainqueurs cadrée en haut, têtes gardées) — Partage du bilan de partie (WhatsApp ou toute autre appli).
    En tête de la fenêtre « Bilan de la soirée » :
    1. « Photo des vainqueurs » : prise de vue (téléphone) ou choix d'un fichier (PC) ;
    2. « Partager » : visuel du bilan (photo + classement complet avec éliminations)
@@ -94,7 +94,7 @@
 
   function drawRecap(d,photo){
     const W=1080,M=56;
-    const c=document.createElement('canvas');c.width=W;c.height=3600;
+    const c=document.createElement('canvas');c.width=W;c.height=4400;
     const ctx=c.getContext('2d');ctx.textBaseline='alphabetic';
     // fond
     const bg=ctx.createLinearGradient(0,0,0,c.height);bg.addColorStop(0,'#0c1d18');bg.addColorStop(.5,'#0b2620');bg.addColorStop(1,'#0e1728');
@@ -102,9 +102,13 @@
     let y=0;
     // photo
     if(photo){
-      const PH=660,img=photo.img;
-      const sc=Math.max(W/img.naturalWidth,PH/img.naturalHeight),sw=W/sc,sh=PH/sc;
-      const sx=(img.naturalWidth-sw)/2,sy=Math.max(0,(img.naturalHeight-sh)*.4);
+      // 10.4.177 — Photo pleine largeur avec le titre par-dessus (style d'origine), mais les têtes
+      // sont gardées : bandeau adapté au format de la photo (660 à 1080 px de haut au lieu de 660 fixe)
+      // et cadrage calé EN HAUT de la photo (on sacrifie le bas — jambes, sol — et non plus le haut).
+      const img=photo.img,iw=img.naturalWidth,ih=img.naturalHeight;
+      const PH=Math.round(Math.min(1080,Math.max(660,W*ih/iw)));
+      const sc=Math.max(W/iw,PH/ih),sw=W/sc,sh=PH/sc;
+      const sx=(iw-sw)/2,sy=Math.max(0,(ih-sh)*.06);
       ctx.drawImage(img,sx,sy,sw,sh,0,0,W,PH);
       const fade=ctx.createLinearGradient(0,PH*.55,0,PH);fade.addColorStop(0,'rgba(12,29,24,0)');fade.addColorStop(1,'rgba(12,29,24,1)');
       ctx.fillStyle=fade;ctx.fillRect(0,0,W,PH);
