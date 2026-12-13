@@ -37,6 +37,7 @@
     const highlights=[...new Set((recap?.highlights||[]).map(h=>String(h.text||h.title||'').trim()).filter(Boolean))];
     return {sorted,game:first.game,date:dateTxt(first.date),location:first.location||'',
       players:sorted.length,duration:durationTxt(sorted),hunters,kills,bounty,highlights,
+      bingo:(()=>{try{return window.BPTBingo?.news?.(rows)||[];}catch(_e){return [];}})(), // 10.4.181
       stackFacts:(()=>{try{return (window.bptStackRecapItems?.(recap?.stacks)||[]).map(e=>`${e.title} : ${e.name} — ${e.text}`);}catch(_e){return [];}})()};
   }
   function fate(r){
@@ -55,6 +56,7 @@
     d.sorted.forEach(r=>{
       L.push(`${r.place}. ${r.player} — ${Number(r.points)||0} pt${Math.abs(Number(r.points)||0)>1?'s':''}${Number(r.kills)?` · ${r.kills} kill${r.kills>1?'s':''}`:''}${Number(r.gross)?` · ${euroTxt(r.gross)}`:''} — ${fate(r)}`);
     });
+    if(d.bingo?.length){L.push('');L.push('BINGO DES ELIMINATIONS');d.bingo.forEach(n=>L.push('- '+window.BPTBingo.newsText(n)));}
     if(d.stackFacts?.length){L.push('');L.push('STACKS');d.stackFacts.forEach(t=>L.push('- '+t));}
     L.push('');
     L.push(`Détails : ${SITE_URL}`);
@@ -187,6 +189,30 @@
       ctx.textAlign='left';
     });
     y+=d.sorted.length*rowH+30;
+    // 10.4.181 — 🎱 Bingo des éliminations : cases cochées pendant la soirée (4 lignes au plus)
+    if(d.bingo?.length){
+      y+=30;ctx.fillStyle='#f2c853';setFont(ctx,900,30);ctx.fillText('BINGO DES ÉLIMINATIONS',M,y);y+=16;
+      const list=d.bingo.slice(0,4),lh=50;
+      ctx.fillStyle='rgba(255,255,255,.05)';roundRect(ctx,M,y,W-2*M,list.length*lh+16,12);ctx.fill();y+=8;
+      list.forEach(n=>{
+        const mid=y+lh/2+9;let x=M+18;
+        if(n.flag){setFont(ctx,900,24);const t=n.flag+' !';ctx.fillStyle='#1a1405';const tw=ctx.measureText(t).width;
+          ctx.save();ctx.fillStyle='#f2c853';roundRect(ctx,x-8,mid-27,tw+16,36,18);ctx.fill();ctx.restore();ctx.fillStyle='#1a1405';ctx.fillText(t,x,mid);x+=tw+22;}
+        setFont(ctx,700,24);ctx.fillStyle='#ffffff';
+        const score=`${n.done}/${n.total}`;setFont(ctx,800,24);const sw=ctx.measureText(score).width;
+        setFont(ctx,700,24);const room=W-M-18-sw-20-x;
+        const sn=v=>{const p=String(v).trim().split(/\s+/);return p.length>1?`${p[0]} ${p.slice(1).map(w=>w[0].toUpperCase()+'.').join('')}`:p[0];};
+        // noms complets → noms courts → nombre de joueurs, selon la place
+        let txt=`${n.killer} coche ${n.fresh.join(', ')}`;
+        if(ctx.measureText(txt).width>room)txt=`${n.killer} coche ${n.fresh.map(sn).join(', ')}`;
+        if(ctx.measureText(txt).width>room&&n.fresh.length>1)txt=`${n.killer} coche ${n.fresh.length} joueurs`;
+        ctx.fillText(ellipsis(ctx,txt,room),x,mid);
+        ctx.textAlign='right';setFont(ctx,800,24);ctx.fillStyle='#f2c853';ctx.fillText(score,W-M-18,mid);ctx.textAlign='left';
+        y+=lh;
+      });
+      y+=8+10;
+      if(d.bingo.length>4){ctx.fillStyle=P.sub;setFont(ctx,600,21);y+=24;ctx.fillText(`+ ${d.bingo.length-4} autre${d.bingo.length>5?'s':''} case${d.bingo.length>5?'s':''} cochée${d.bingo.length>5?'s':''} — détail dans l’appli`,M,y);}
+    }
     y+=30;
     ctx.textAlign='center';ctx.fillStyle=P.foot;setFont(ctx,600,24);ctx.fillText(SITE_URL.replace('https://',''),W/2,y);
     y+=40;
