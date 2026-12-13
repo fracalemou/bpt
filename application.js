@@ -5693,9 +5693,11 @@ async function mergePlayersByName(){
   if(!settingsUnlocked)return;
   const source=String($("mergePlayerSource")?.value||"").trim();
   const target=String($("mergePlayerTarget")?.value||"").trim();
-  if(!source||!target){alert("Sélectionnez les deux joueurs.");return;}
-  if(source===target){alert("Le joueur source et le joueur conservé doivent être différents.");return;}
-  if(!confirm(`Fusionner « ${source} » dans « ${target} » ?\n\nCette opération rattache l'historique, les kills et les statistiques au joueur conservé.`))return;
+  // 10.4.182 : fenêtres de l'appli (bptConfirm / bptMessage) au lieu de confirm()/alert() du navigateur,
+  // qui peuvent ne jamais s'afficher (appli installée, « empêcher d'autres boîtes de dialogue ») → clic sans effet.
+  if(!source||!target){await bptMessage("Sélectionnez les deux joueurs.","Fusion de joueurs");return;}
+  if(source===target){await bptMessage("Le joueur à fusionner et le joueur à conserver doivent être différents.","Fusion de joueurs");return;}
+  if(!await bptConfirm(`Fusionner « ${source} » dans « ${target} » ?\n\nCette opération rattache l'historique, les kills et les statistiques au joueur conservé. Elle ne peut pas être annulée.`,"Fusionner deux joueurs","Fusionner"))return;
 
   const backup=clone(db);
   const pendingBackup=pendingGamesLoad();
@@ -5755,13 +5757,13 @@ async function mergePlayersByName(){
       setCloudStatus("offline","Fusion en attente","La fusion sera synchronisée au retour de la connexion.");
     }
     renderAll();
-    alert(`Fusion terminée : « ${source} » → « ${target} ».`);
+    await bptMessage(`Fusion terminée : « ${source} » → « ${target} ».`,"Fusion de joueurs");
   }catch(e){
     db=backup;
     pendingGamesSave(pendingBackup);
     saveLocalOnly();renderAll();
     setCloudStatus("offline","Erreur fusion",e?.message||String(e));
-    alert("La fusion a échoué.\n\n"+(e?.message||String(e)));
+    await bptMessage("La fusion a échoué.\n\n"+(e?.message||String(e)),"Fusion de joueurs");
   }
 }
 

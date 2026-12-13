@@ -71,3 +71,5 @@ html[data-bpt-theme="noel"]:not(.bpt-no-snow) body::after{box-shadow:34.0vw 42.6
 .bpt-bingo-news-row{font-size:14px;padding:3px 0}
 .bpt-bingo-news-row span{color:var(--bpt-muted,#aeb9c9)}
 .bpt-bingo-news-row.is-flag b{color:var(--bpt-gold,#f2c853)}
+/* 10.4.182 — fenêtres de l'appli : retours à la ligne des messages respectés (fusion de joueurs…) */
+#bptModalMessage{white-space:pre-line}
