@@ -1,4 +1,4 @@
-/* BPT 10.4.26 (10.4.177 : têtes gardées ; 10.4.178 : JPEG 1620 px, aperçu avant envoi) — Partage du bilan de partie (WhatsApp ou toute autre appli).
+/* BPT 10.4.26 (10.4.177 : têtes gardées ; 10.4.178 : JPEG 1620 px, aperçu avant envoi ; 10.4.180 : visuel de Noël en décembre) — Partage du bilan de partie (WhatsApp ou toute autre appli).
    En tête de la fenêtre « Bilan de la soirée » :
    1. « Photo des vainqueurs » : prise de vue (téléphone) ou choix d'un fichier (PC) ;
    2. « Partager » : visuel du bilan (photo + classement complet avec éliminations)
@@ -95,13 +95,43 @@
   // 10.4.178 : dessin en coordonnées 1080 px, rendu à l'échelle S (1,5 → 1620 px de large,
   // la taille que WhatsApp garde en qualité standard) pour un visuel net.
   const RENDER_SCALE=1.5;
-  function drawRecap(d,photo){
+  // 10.4.180 — Visuel aux couleurs de Noël du 1er décembre au 6 janvier (même période que le thème
+  // Noël de l'appli) : fond bleu nuit, guirlande lumineuse en haut, flocons. Hors période : vert habituel.
+  const isNoelPeriod=()=>{const n=new Date(),m=n.getMonth();return m===11||(m===0&&n.getDate()<=6);};
+  const PAL={
+    std:{bg:['#0c1d18','#0b2620','#0e1728'],fade:'12,29,24',sub:'#b9d3cb',dim:'#9fb8b0',foot:'#6f8f86'},
+    noel:{bg:['#0b1524','#10213b','#0b1524'],fade:'11,21,36',sub:'#b9c9e0',dim:'#9fb0c8',foot:'#7f93b0'}
+  };
+  function drawGarland(ctx,W){
+    const cols=['#e2463b','#f0c24b','#ffffff','#3fbf6f'],n=17,sag=26,top=14;
+    const yAt=x=>{const k=(x%(W/4))/(W/4);return top+sag*4*k*(1-k);}; // 4 festons
+    ctx.save();ctx.strokeStyle='rgba(20,60,35,.95)';ctx.lineWidth=3;ctx.beginPath();
+    for(let x=0;x<=W;x+=6){x?ctx.lineTo(x,yAt(x)):ctx.moveTo(x,yAt(x));}ctx.stroke();
+    for(let i=0;i<n;i++){
+      const x=(i+.5)*W/n,y=yAt(x)+9,c=cols[i%4];
+      ctx.shadowColor=c;ctx.shadowBlur=16;ctx.fillStyle=c;
+      ctx.beginPath();ctx.ellipse(x,y,7,10,0,0,Math.PI*2);ctx.fill();
+      ctx.shadowBlur=0;ctx.fillStyle='#2b3b33';ctx.fillRect(x-4,y-14,8,6);
+    }
+    ctx.restore();
+  }
+  function drawSnow(ctx,W,H,skip){
+    let seed=11;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
+    ctx.save();
+    for(let i=0;i<Math.round(H/9);i++){
+      const x=rnd()*W,y=rnd()*H,r=.8+rnd()*2.4;if(skip&&skip(x,y))continue;
+      ctx.fillStyle=`rgba(255,255,255,${(.25+rnd()*.5).toFixed(2)})`;ctx.beginPath();ctx.arc(x,y,r,0,Math.PI*2);ctx.fill();
+    }
+    ctx.restore();
+  }
+  function drawRecap(d,photo,opts){
     const W=1080,M=56,S=RENDER_SCALE;
+    const noel=opts&&'noel' in opts?!!opts.noel:isNoelPeriod(),P=noel?PAL.noel:PAL.std;
     const c=document.createElement('canvas');c.width=Math.round(W*S);c.height=Math.round(4400*S);
     const ctx=c.getContext('2d');ctx.scale(S,S);ctx.textBaseline='alphabetic';
     // fond
     const H=4400;
-    const bg=ctx.createLinearGradient(0,0,0,H);bg.addColorStop(0,'#0c1d18');bg.addColorStop(.5,'#0b2620');bg.addColorStop(1,'#0e1728');
+    const bg=ctx.createLinearGradient(0,0,0,H);bg.addColorStop(0,P.bg[0]);bg.addColorStop(.5,P.bg[1]);bg.addColorStop(1,P.bg[2]);
     ctx.fillStyle=bg;ctx.fillRect(0,0,W,H);
     let y=0;
     // photo
@@ -114,20 +144,22 @@
       const sc=Math.max(W/iw,PH/ih),sw=W/sc,sh=PH/sc;
       const sx=(iw-sw)/2,sy=Math.max(0,(ih-sh)*.06);
       ctx.drawImage(img,sx,sy,sw,sh,0,0,W,PH);
-      const fade=ctx.createLinearGradient(0,PH*.55,0,PH);fade.addColorStop(0,'rgba(12,29,24,0)');fade.addColorStop(1,'rgba(12,29,24,1)');
+      const fade=ctx.createLinearGradient(0,PH*.55,0,PH);fade.addColorStop(0,`rgba(${P.fade},0)`);fade.addColorStop(1,`rgba(${P.fade},1)`);
       ctx.fillStyle=fade;ctx.fillRect(0,0,W,PH);
       y=PH-150;
-    }else y=70;
+    }else y=noel?110:70;
+    if(noel)drawGarland(ctx,W);
     // titre
     ctx.shadowColor='rgba(0,0,0,.7)';ctx.shadowBlur=photo?14:0;
-    ctx.fillStyle='#f2c853';setFont(ctx,900,40);ctx.fillText('♠ BPT · BILAN DE LA SOIRÉE',M,y);
+    ctx.fillStyle='#f2c853';setFont(ctx,900,40);ctx.fillText(noel?'♠ BPT · BILAN DE LA SOIRÉE  ❄':'♠ BPT · BILAN DE LA SOIRÉE',M,y);
     y+=74;ctx.fillStyle='#ffffff';setFont(ctx,900,72);ctx.fillText(`Partie n°${d.game}`,M,y);
-    y+=48;ctx.fillStyle='#b9d3cb';setFont(ctx,600,30);
+    y+=48;ctx.fillStyle=P.sub;setFont(ctx,600,30);
     ctx.fillText([d.date,d.location,`${d.players} joueurs`,d.duration].filter(Boolean).join('  ·  '),M,y);
     ctx.shadowBlur=0;
     y+=44;
     // classement complet de la partie (comme le tableau du bilan)
     y+=26;
+    const tableTop=y-36; // 10.4.180 : pas de flocons sur le classement (lisibilité)
     ctx.fillStyle='#f2c853';setFont(ctx,900,30);ctx.fillText('CLASSEMENT DE LA PARTIE',M,y);
     y+=20;
     const cols=[ // [titre, x, alignement]
@@ -149,15 +181,16 @@
       cell(String(Number(r.points)||0),2,[800,26],'#ffffff');
       cell(Number(r.kills)?String(r.kills):'–',3,[700,24],'#ffd9a8');
       const killer=Number(r.place)===1?'Vainqueur':(r.killer||'–');
-      setFont(ctx,600,23);cell(ellipsis(ctx,killer,cols[5][1]-cols[4][1]-60),4,[600,23],Number(r.place)===1?'#f2c853':'#b9d3cb');
-      cell(r.outLevel?String(Number(r.outLevel)):'–',5,[600,23],'#9fb8b0');
+      setFont(ctx,600,23);cell(ellipsis(ctx,killer,cols[5][1]-cols[4][1]-60),4,[600,23],Number(r.place)===1?'#f2c853':P.sub);
+      cell(r.outLevel?String(Number(r.outLevel)):'–',5,[600,23],P.dim);
       cell(Number(r.gross)?euroTxt(r.gross):'–',6,[700,23],Number(r.gross)?'#bff0d6':'#6f8f86');
       ctx.textAlign='left';
     });
     y+=d.sorted.length*rowH+30;
     y+=30;
-    ctx.textAlign='center';ctx.fillStyle='#6f8f86';setFont(ctx,600,24);ctx.fillText(SITE_URL.replace('https://',''),W/2,y);
+    ctx.textAlign='center';ctx.fillStyle=P.foot;setFont(ctx,600,24);ctx.fillText(SITE_URL.replace('https://',''),W/2,y);
     y+=40;
+    if(noel){const tableBottom=y-60;drawSnow(ctx,W,y,(x,yy)=>yy>tableTop&&yy<tableBottom&&x>M-6&&x<W-M+6);drawGarland(ctx,W);} // flocons par-dessus, guirlande redessinée au premier plan
     // recadrage à la hauteur utile
     const out=document.createElement('canvas');out.width=c.width;out.height=Math.min(c.height,Math.ceil(y*S));
     out.getContext('2d').drawImage(c,0,0);

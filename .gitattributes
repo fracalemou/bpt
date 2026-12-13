@@ -1,0 +1,8 @@
+# 10.4.180 — Fins de ligne : texte stocké en LF dans le dépôt, converti automatiquement
+# selon le système (CRLF sous Windows). Évite les fichiers faussement « modifiés ».
+* text=auto
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.webp binary
+*.ico binary
