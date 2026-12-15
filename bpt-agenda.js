@@ -137,6 +137,7 @@
     const hb=$('bptAgendaHome');if(hb)delete hb.dataset.sig;
     saveCache();render();
     const ref=fbRef();
+    if(e.pronos[key])pronoNewsSeen(); // premier prono : la carte « NOUVEAU » a rempli son rôle
     if(ref){const r=ref.child(e.id).child('pronos').child(key);await (e.pronos[key]?r.set(next):r.remove());}
     return true;
   }
@@ -153,9 +154,35 @@
       :`<div class="bpt-ag-prono-mine">${PRONO_TYPES.map(select).join('')}</div>`;
     const col=([type,label])=>{const t=pronoTally(e,type);
       return `<div class="bpt-ag-prono-col"><h5>${label}</h5>${t.length?`<ul>${t.map(x=>`<li><b>${esc(x.pick)}</b><span class="bpt-ag-prono-n">${x.voters.length}</span><small>${x.voters.map(esc).join(', ')}</small></li>`).join('')}</ul>`:'<p class="muted">Aucun vote</p>'}</div>`;};
-    return `<div class="bpt-ag-pronos"><div class="bpt-ag-pronos-head"><h4>🔮 Pronos</h4><small>${count} prono${count>1?'s':''} · bon vainqueur 3 pts · bon 1er éliminé 2 pts</small></div>
+    return `<div class="bpt-ag-pronos"><div class="bpt-ag-pronos-head"><h4>🔮 Pronos${pronoNew()?' '+NEW_BADGE:''}</h4><small>${count} prono${count>1?'s':''} · bon vainqueur 3 pts · bon 1er éliminé 2 pts</small></div>
       ${mineBlock}<div class="bpt-ag-prono-tally">${PRONO_TYPES.map(col).join('')}</div>
       ${count&&!locked?'<div class="bpt-ag-actions"><button type="button" class="bpt-ag-wa" data-ag-prono-wa><span class="bpt-ag-wa-ico" aria-hidden="true">💬</span>Lancer le débat sur WhatsApp</button></div>':''}</div>`;
+  }
+  // 10.4.189 — Mise en avant de la nouveauté jusqu'au 31/01/2027 : carte « NOUVEAU » sur l'Accueil (fermée par ×,
+  // ou d'elle-même au premier prono) et badges « NOUVEAU » sur l'encart, le bloc Pronos et l'onglet Pronostiqueurs.
+  const PRONO_NEW_UNTIL='2027-01-31',PRONO_NEW_KEY='bpt_pronos_news_seen_v1';
+  const pronoNew=()=>todayIso()<=PRONO_NEW_UNTIL;
+  const NEW_BADGE='<span class="bpt-new-badge">NOUVEAU</span>';
+  function pronoNewsVisible(){if(!pronoNew())return false;try{return localStorage.getItem(PRONO_NEW_KEY)!=='1';}catch(_e){return true;}}
+  function pronoNewsSeen(){try{localStorage.setItem(PRONO_NEW_KEY,'1');}catch(_e){}const hb=$('bptAgendaHome');if(hb)delete hb.dataset.sig;}
+  function pronoNewsHtml(e){
+    if(!pronoNewsVisible())return '';
+    const canVote=!!(e&&me()&&!pronoLocked(e)&&pronoCandidates(e).length>=2);
+    return `<div class="bpt-ag-prono-news" role="note"><button type="button" class="bpt-ag-prono-news-x" data-ag-prono-news-close aria-label="Fermer">×</button>
+      <div class="bpt-ag-prono-news-head">${NEW_BADGE}<b>🔮 Les pronos BPT</b></div>
+      <p>Avant chaque partie, pronostique le <b>vainqueur</b> et le <b>1er éliminé</b>. Sans argent : bon vainqueur <b>3 pts</b>, bon 1er éliminé <b>2 pts</b>, et un classement des pronostiqueurs avec le Devin de la saison.</p>
+      <p class="bpt-ag-prono-news-sub">Les votes de chacun sont visibles : à vous de chambrer avant la partie !</p>
+      <div class="bpt-ag-prono-news-actions">${canVote?'<button type="button" class="btn bpt-ag-primary" data-ag-prono-open>🔮 Faire mon prono</button>':e?'':'<span class="muted">Dès qu’une partie est proposée, les pronos s’ouvrent.</span>'}<button type="button" class="bpt-ag-link" data-ag-prono-rank>🏆 Classement des pronostiqueurs</button></div></div>`;
+  }
+  function markRankingTabNew(){
+    const b=$('rankingBetsModeBtn');if(!b)return;
+    const has=!!b.querySelector('.bpt-new-badge');
+    if(pronoNew()&&!has)b.insertAdjacentHTML('beforeend',' '+NEW_BADGE);
+    if(!pronoNew()&&has)b.querySelector('.bpt-new-badge').remove();
+  }
+  async function openPronoRanking(){
+    if(typeof window.showView==='function')await window.showView('ranking');
+    try{if(typeof setRankingMode==='function')setRankingMode('bets');}catch(_e){}
   }
   function bindPronos(root,e){
     root.querySelectorAll('[data-ag-prono]').forEach(s=>s.onchange=()=>setProno(e,s.dataset.agProno,s.value));
@@ -440,7 +467,7 @@
   function renderHome(force){
     const box=$('bptAgendaHome');if(!box)return;
     const e=nextEvent(),n=me();
-    const sig=[homeMode,homeShowAll,n,justCreatedId,e?JSON.stringify(eventsFor(e.date).map(x=>[x.id,x.date,x.time,x.location,x.mode,x.responses,x.responsesBy,x.pronos,pronoLocked(x)])):'none'].join('|');
+    const sig=[homeMode,homeShowAll,n,justCreatedId,e?JSON.stringify(eventsFor(e.date).map(x=>[x.id,x.date,x.time,x.location,x.mode,x.responses,x.responsesBy,x.pronos,pronoLocked(x)])):'none',pronoNewsVisible()].join('|');
     if(!force&&box.dataset.sig===sig)return;
     // 10.4.48 — Saisie en cours dans le formulaire : seuls les rafraîchissements automatiques sont bloqués.
     // Avant, un appui (qui donne le focus au bouton touché) empêchait aussi l'ouverture du formulaire « Modifier ».
@@ -457,7 +484,7 @@
       return;
     }
     if(!e){
-      box.innerHTML=`<div class="bpt-ag-home-head"><div><div class="bpt-ag-kicker">Prochaine partie</div><h3>Aucune partie prévue</h3></div></div>
+      box.innerHTML=`${pronoNewsHtml(null)}<div class="bpt-ag-home-head"><div><div class="bpt-ag-kicker">Prochaine partie</div><h3>Aucune partie prévue</h3></div></div>
         ${n?'<div class="bpt-ag-actions"><button type="button" class="btn bpt-ag-primary" data-ag-propose>📅 Proposer une partie</button></div>':'<p class="muted">Connectez-vous avec votre nom de joueur pour proposer une partie.</p>'}`;
     }else{
       const g=grouped(e),mine=myChoice(e);
@@ -466,10 +493,10 @@
       // 10.4.187 — Pronos : résumé + invitation à pronostiquer (le détail et le vote sont dans l'Agenda).
       const pr=pronosOf(e),myPr=myProno(e),prLocked=pronoLocked(e),prOpen=!prLocked&&pronoCandidates(e).length>=2;
       const fav=type=>{const t=pronoTally(e,type);return t.length?`${esc(t[0].pick)} (${t[0].voters.length})`:'';};
-      const prLine=(prOpen||pr.length)?`<p class="bpt-ag-prono-line"><span>🔮 <b>Pronos</b> · ${pr.length?`${pr.length} prono${pr.length>1?'s':''}${fav('winner')?` · favori : ${fav('winner')}`:''}${fav('firstEliminated')?` · 1er éliminé : ${fav('firstEliminated')}`:''}`:'aucun prono pour l’instant'}${myPr?` · le tien : ${esc(myPr.winner||'—')} / ${esc(myPr.firstEliminated||'—')}`:''}</span>
+      const prLine=(prOpen||pr.length)?`<p class="bpt-ag-prono-line"><span>${pronoNew()?NEW_BADGE+' ':''}🔮 <b>Pronos</b> · ${pr.length?`${pr.length} prono${pr.length>1?'s':''}${fav('winner')?` · favori : ${fav('winner')}`:''}${fav('firstEliminated')?` · 1er éliminé : ${fav('firstEliminated')}`:''}`:'aucun prono pour l’instant'}${myPr?` · le tien : ${esc(myPr.winner||'—')} / ${esc(myPr.firstEliminated||'—')}`:''}</span>
         <button type="button" class="bpt-ag-link bpt-ag-prono-go" data-ag-prono-open>${n&&prOpen&&!myPr?'🔮 Faire mon prono':'Voir les pronos'}</button></p>`:'';
       const kicker=!mine?'Partie proposée · à vous de répondre':(n&&prOpen&&!myPr?'Prochaine partie · à toi de pronostiquer 🔮':'Prochaine partie');
-      box.innerHTML=`<div class="bpt-ag-home-head"><div><div class="bpt-ag-kicker">${kicker}</div>
+      box.innerHTML=`${pronoNewsHtml(e)}<div class="bpt-ag-home-head"><div><div class="bpt-ag-kicker">${kicker}</div>
           <h3>📅 ${esc(whenLabel(e.date))}</h3>
           <p class="bpt-ag-meta">${whereHtml(e)} · proposée par ${esc(e.createdBy||'—')}</p>
           ${eventsFor(e.date).filter(x=>x.id!==e.id).map(x=>`<button type="button" class="bpt-ag-link" data-ag-also="${esc(x.date)}">➕ Aussi ce jour-là : ${whereHtml(x)} · ${grouped(x).present.length} ✓</button>`).join('')}</div>${calLink}</div>
@@ -486,11 +513,13 @@
       box.querySelector('[data-ag-all]').onclick=()=>{homeShowAll=!homeShowAll;renderHome(true);};
       box.querySelector('[data-ag-edit]')?.addEventListener('click',()=>{homeMode='form';renderHome(true);});
       box.querySelector('[data-ag-new]')?.addEventListener('click',()=>{homeMode='new';renderHome(true);});
-      box.querySelector('[data-ag-prono-open]')?.addEventListener('click',()=>{selectedIso=e.date;editing=false;const d=new Date(`${e.date}T12:00:00`);cursor=new Date(d.getFullYear(),d.getMonth(),1);openAgenda().then(()=>setTimeout(()=>document.querySelector('#bptAgendaPanel .bpt-ag-pronos')?.scrollIntoView({behavior:'smooth',block:'center'}),150));});
+      box.querySelectorAll('[data-ag-prono-open]').forEach(b=>b.addEventListener('click',()=>{selectedIso=e.date;editing=false;const d=new Date(`${e.date}T12:00:00`);cursor=new Date(d.getFullYear(),d.getMonth(),1);openAgenda().then(()=>setTimeout(()=>document.querySelector('#bptAgendaPanel .bpt-ag-pronos')?.scrollIntoView({behavior:'smooth',block:'center'}),150));}));
       box.querySelector('[data-ag-resp-home]')?.addEventListener('click',()=>{selectedIso=e.date;editing=false;respEditId=e.id;const d=new Date(`${e.date}T12:00:00`);cursor=new Date(d.getFullYear(),d.getMonth(),1);openAgenda();});
       box.querySelector('[data-ag-del]')?.addEventListener('click',async()=>{if(await (window.bptAsk||(m=>Promise.resolve(confirm(m))))('Supprimer cette partie ? Les réponses seront perdues.','Supprimer'))removeEvent(e);});
     }
     box.querySelector('[data-ag-propose]')?.addEventListener('click',()=>{homeMode='new';renderHome(true);});
+    box.querySelector('[data-ag-prono-news-close]')?.addEventListener('click',()=>{pronoNewsSeen();renderHome(true);});
+    box.querySelector('[data-ag-prono-rank]')?.addEventListener('click',openPronoRanking);
     box.querySelectorAll('[data-ag-also]').forEach(b=>b.addEventListener('click',()=>{selectedIso=b.dataset.agAlso;editing=false;const d=new Date(`${selectedIso}T12:00:00`);cursor=new Date(d.getFullYear(),d.getMonth(),1);openAgenda();}));
     const calBtn=box.querySelector('[data-ag-cal]');if(calBtn)calBtn.onclick=()=>{selectedIso=e?.date||'';if(e){const d=new Date(`${e.date}T12:00:00`);cursor=new Date(d.getFullYear(),d.getMonth(),1);}openAgenda();};
   }
@@ -561,7 +590,7 @@
     $('bptAgendaNext')?.addEventListener('click',()=>{cursor.setMonth(cursor.getMonth()+1);render();});
     $('bptAgendaToday')?.addEventListener('click',()=>{const n=new Date();cursor=new Date(n.getFullYear(),n.getMonth(),1);selectedIso=todayIso();editing=false;render();});
     $('bptAgendaHomeBack')?.addEventListener('click',()=>window.showView?.('dashboard'));
-    setInterval(()=>{renderHome();prefillLive();},1500);
+    setInterval(()=>{renderHome();prefillLive();markRankingTabNew();},1500);markRankingTabNew();
     window.addEventListener('resize',()=>{if($('agenda')?.classList.contains('active'))fitHeight();},{passive:true});
     connect();
   }
