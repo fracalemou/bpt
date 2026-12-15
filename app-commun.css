@@ -78,3 +78,28 @@ html[data-bpt-theme="noel"]:not(.bpt-no-snow) body::after{box-shadow:34.0vw 42.6
 /* 10.4.184 — champ de saisie de la fenêtre de l'appli (code BPT, mot SUPPRIMER…) */
 .bpt-modal-input{display:block;width:100%;box-sizing:border-box;margin:12px 0 4px;min-height:46px;padding:10px 14px;border-radius:12px;border:1px solid var(--bpt-line,#2c3a5a);background:var(--bpt-bg2,#141b30);color:var(--bpt-text,#fff);font:700 17px system-ui,sans-serif;letter-spacing:.04em}
 .bpt-modal-input:focus{outline:2px solid var(--bpt-gold,#f2c853);outline-offset:1px}
+/* 10.4.187 — 🔮 Pronos avant la partie (Agenda + encart Accueil) */
+.bpt-ag-pronos{margin-top:14px;padding:12px;border-radius:14px;background:linear-gradient(135deg,rgba(155,110,255,.12),rgba(255,255,255,.03));border:1px solid rgba(155,110,255,.35)}
+.bpt-ag-pronos-head{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:4px 10px;margin-bottom:8px}
+.bpt-ag-pronos-head h4{margin:0;font-size:15px}
+.bpt-ag-pronos-head small{opacity:.75;font-size:12px}
+.bpt-ag-prono-note{margin:4px 0 8px;font-size:13px}
+.bpt-ag-prono-mine{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;margin-bottom:10px}
+.bpt-ag-prono-pick{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:700}
+.bpt-ag-prono-pick select{width:100%;min-height:40px;padding:6px 8px;border-radius:10px;font:inherit;font-weight:600}
+.bpt-ag-prono-tally{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
+.bpt-ag-prono-col{border-radius:12px;padding:8px 10px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.08);min-width:0}
+.bpt-ag-prono-col h5{margin:0 0 6px;font-size:13px}
+.bpt-ag-prono-col p{margin:0;font-size:12px}
+.bpt-ag-prono-col ul{list-style:none;margin:0;padding:0;font-size:13px}
+.bpt-ag-prono-col li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:0 8px;padding:4px 0;border-bottom:1px solid rgba(127,127,127,.15)}
+.bpt-ag-prono-col li:last-child{border-bottom:0}
+.bpt-ag-prono-col li b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.bpt-ag-prono-col li small{grid-column:1/-1;opacity:.7;font-size:11px;line-height:1.3}
+.bpt-ag-prono-n{min-width:24px;padding:0 7px;border-radius:999px;background:rgba(155,110,255,.35);font-weight:900;font-size:12px;text-align:center;line-height:20px}
+.bpt-ag-prono-line{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 10px;margin:10px 0 0;padding:8px 10px;border-radius:12px;background:rgba(155,110,255,.12);border:1px solid rgba(155,110,255,.3);font-size:13px;line-height:1.4}
+.bpt-ag-prono-go{font-weight:800}
+.bpt-recap-bets-row .is-hit,.bpt-live-bet-grid-row .is-hit{color:#3ecf7a}
+.bpt-live-bet-grid-row .is-miss{color:#e05252}
+@media (max-width:520px){.bpt-ag-prono-mine,.bpt-ag-prono-tally{grid-template-columns:1fr}}
+.bpt-live-bets-table .bpt-live-bet-grid-row{grid-template-columns:1fr 1.2fr 1.2fr!important} /* 10.4.187 : 3 colonnes (pronos) */

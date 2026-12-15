@@ -70,7 +70,8 @@
     const ref=fbRef();
     events=events.filter(x=>x.id!==e.id).concat(e);events=normalize(Object.fromEntries(events.map(x=>[x.id,x])));
     saveCache();render();
-    if(ref)await ref.child(e.id).set(e);
+    // 10.4.187 — update sans les pronos : modifier la partie (date, lieu) n'efface pas les pronos des joueurs.
+    if(ref){const {pronos,...rest}=e;await ref.child(e.id).update(rest);}
   }
   async function removeEvent(e){
     const ref=fbRef();events=events.filter(x=>x.id!==e.id);saveCache();render();
@@ -102,6 +103,79 @@
     if(ref){const r=ref.child(e.id);
       await (choice?r.child('responses').child(key).set(choice):r.child('responses').child(key).remove());
       await (choice&&!self?r.child('responsesBy').child(key).set(n):r.child('responsesBy').child(key).remove());}
+  }
+  // ---------- 10.4.187 — Pronos avant la partie (sans argent) ----------
+  // bpt/agenda_v2/{id}/pronos/{clé du joueur} = {name,winner,firstEliminated,at}. Candidats : joueurs « Présent » et
+  // « Peut-être ». Tout joueur connecté peut pronostiquer, et voit les pronos des autres (avec les noms).
+  // Fermés au lancement du Live de la partie (repris alors dans l'écran d'avant-partie) ou une fois la date passée.
+  const PRONO_TYPES=[['winner','🏆 Vainqueur','Vainqueur',3],['firstEliminated','💥 1er éliminé','1er éliminé',2]];
+  const pronoKey=n=>String(n||'').trim().replace(/[.#$\[\]\/]/g,'_');
+  function pronoCandidates(e){const g=grouped(e);return [...g.present,...g.maybe].sort((a,b)=>a.localeCompare(b,'fr'));}
+  function pronosOf(e){
+    return Object.entries(e?.pronos||{}).map(([k,v])=>({key:k,name:String(v?.name||k),winner:String(v?.winner||''),firstEliminated:String(v?.firstEliminated||''),at:Number(v?.at)||0}))
+      .filter(p=>p.winner||p.firstEliminated).sort((a,b)=>a.at-b.at);
+  }
+  function myProno(e){const n=norm(me());return n?pronosOf(e).find(p=>norm(p.name)===n)||null:null;}
+  function pronoLocked(e){
+    if(!e||e.date<todayIso())return true;
+    try{const st=window.BPTLive3?.getState?.();if(st?.active&&liveTodayEvent()?.id===e.id)return true;}catch(_e){}
+    return false;
+  }
+  function pronoTally(e,type){
+    const m=new Map();
+    for(const p of pronosOf(e)){if(!p[type])continue;const k=p[type];(m.get(k)||m.set(k,[]).get(k)).push(p.name);}
+    return [...m.entries()].map(([pick,voters])=>({pick,voters})).sort((a,b)=>b.voters.length-a.voters.length||a.pick.localeCompare(b.pick,'fr'));
+  }
+  async function setProno(e,type,pick){
+    const n=me();if(!n){alert('Connectez-vous avec votre nom de joueur pour pronostiquer.');return false;}
+    if(pronoLocked(e)){alert('Les pronos de cette partie sont fermés : la partie a commencé.');render();return false;}
+    const cur=myProno(e),key=cur?.key||pronoKey(n);
+    const next={name:n,winner:cur?.winner||'',firstEliminated:cur?.firstEliminated||'',[type]:String(pick||''),at:Date.now()};
+    if(next.winner&&next.winner===next.firstEliminated){alert('Un même joueur ne peut pas être à la fois vainqueur et 1er éliminé.');render();return false;}
+    e.pronos={...(e.pronos||{})};
+    if(next.winner||next.firstEliminated)e.pronos[key]=next;else delete e.pronos[key];
+    const hb=$('bptAgendaHome');if(hb)delete hb.dataset.sig;
+    saveCache();render();
+    const ref=fbRef();
+    if(ref){const r=ref.child(e.id).child('pronos').child(key);await (e.pronos[key]?r.set(next):r.remove());}
+    return true;
+  }
+  function pronosHtml(e){
+    const n=me(),locked=pronoLocked(e),cands=pronoCandidates(e),mine=myProno(e)||{},count=pronosOf(e).length;
+    const select=([type,label])=>{
+      const opts=[...new Set([...cands,mine[type]].filter(Boolean))];
+      return `<label class="bpt-ag-prono-pick"><span>${label}</span><select data-ag-prono="${type}"${locked||!n?' disabled':''}>
+        <option value="">— Choisir —</option>${opts.map(p=>`<option value="${esc(p)}"${mine[type]===p?' selected':''}>${esc(p)}${cands.includes(p)?'':' (absent)'}</option>`).join('')}</select></label>`;
+    };
+    const mineBlock=locked?'<p class="muted bpt-ag-prono-note">Pronos fermés : la partie a commencé.</p>'
+      :!n?'<p class="muted bpt-ag-prono-note">Connectez-vous avec votre nom de joueur pour pronostiquer.</p>'
+      :cands.length<2?'<p class="muted bpt-ag-prono-note">Les pronos s’ouvrent dès que 2 joueurs ont répondu « Présent » ou « Peut-être ».</p>'
+      :`<div class="bpt-ag-prono-mine">${PRONO_TYPES.map(select).join('')}</div>`;
+    const col=([type,label])=>{const t=pronoTally(e,type);
+      return `<div class="bpt-ag-prono-col"><h5>${label}</h5>${t.length?`<ul>${t.map(x=>`<li><b>${esc(x.pick)}</b><span class="bpt-ag-prono-n">${x.voters.length}</span><small>${x.voters.map(esc).join(', ')}</small></li>`).join('')}</ul>`:'<p class="muted">Aucun vote</p>'}</div>`;};
+    return `<div class="bpt-ag-pronos"><div class="bpt-ag-pronos-head"><h4>🔮 Pronos</h4><small>${count} prono${count>1?'s':''} · bon vainqueur 3 pts · bon 1er éliminé 2 pts</small></div>
+      ${mineBlock}<div class="bpt-ag-prono-tally">${PRONO_TYPES.map(col).join('')}</div>
+      ${count&&!locked?'<div class="bpt-ag-actions"><button type="button" class="bpt-ag-wa" data-ag-prono-wa><span class="bpt-ag-wa-ico" aria-hidden="true">💬</span>Lancer le débat sur WhatsApp</button></div>':''}</div>`;
+  }
+  function bindPronos(root,e){
+    root.querySelectorAll('[data-ag-prono]').forEach(s=>s.onchange=()=>setProno(e,s.dataset.agProno,s.value));
+    root.querySelectorAll('[data-ag-prono-wa]').forEach(b=>b.onclick=()=>openWa(pronoDebateText(e)));
+  }
+  // Texte WhatsApp du débat (symboles simples uniquement, cf. inviteText).
+  function pronoDebateText(e){
+    const where=e.mode==='online'?'En ligne':(e.location||'');
+    const L=['♠ ♥  *PRONOS BPT*  ♦ ♣','',`★ *${longDate(e.date).replace(/^./,c=>c.toUpperCase())}*${where?' · '+where:''}`];
+    for(const [type,,label] of PRONO_TYPES){
+      const t=pronoTally(e,type);if(!t.length)continue;
+      L.push('',`*${label}*`);t.forEach(x=>L.push(`- ${x.pick} : ${x.voters.length} vote${x.voters.length>1?'s':''} (${x.voters.join(', ')})`));
+    }
+    L.push('','_Qui a raison ? Bon vainqueur 3 pts, bon 1er éliminé 2 pts._','','➜ *Fais ton prono dans l’appli BPT* :',appUrl());
+    return L.join('\n');
+  }
+  function openWa(text){
+    const url='https://wa.me/?text='+encodeURIComponent(text);
+    const w=window.open(url,'_blank','noopener');
+    if(!w)location.href=url;
   }
   function byOf(e,name){const k=Object.keys(e.responsesBy||{}).find(k=>norm(k)===norm(name));return k?e.responsesBy[k]:'';}
   let respEditId='';
@@ -263,6 +337,7 @@
       '_Les cartes sont mélangées, les jetons empilés…_',
       '_il ne manque plus que toi !_',
       '',
+      '➜ *Fais aussi ton prono* : qui gagne ? qui sort en premier ?', // 10.4.187
       '➜ *Réponds dans l’appli BPT* :',
       appUrl()
     ];
@@ -302,6 +377,7 @@
         <p class="muted">Proposée par ${esc(x.createdBy||'—')}</p>
         ${iso>=t?`<div class="bpt-ag-myline">Votre réponse :</div>${choiceButtons(x)}`:''}
         ${respEditId===x.id&&canEdit(x)?respEditorHtml(x):responsesHtml(x)}
+        ${iso>=t?pronosHtml(x):''}
         ${canEdit(x)&&respEditId!==x.id?`<div class="bpt-ag-actions"><button type="button" class="btn ghost" data-ag-resp-open>📞 Saisir les réponses des joueurs</button></div>`:''}
         ${iso>=t?`<div class="bpt-ag-actions">${waButton()}</div>`:''}
         ${canEdit(x)?`<div class="bpt-ag-actions"><button type="button" class="btn ghost" data-ag-ev-edit${multi?'':' id="bptAgEdit"'}>✏️ Modifier</button><button type="button" class="btn ghost" data-ag-ev-del${multi?'':' id="bptAgDelete"'}>🗑 Supprimer</button></div>`:''}
@@ -309,6 +385,7 @@
         ${iso>=t&&!multi&&me()?`<div class="bpt-ag-actions"><button type="button" class="btn ghost" data-ag-add-other>➕ Proposer aussi une partie ${missing==='online'?'en ligne':'en live'} ce jour-là</button></div>`:''}`;
       box.querySelectorAll('[data-ag-ev]').forEach(sec=>{const x=list[Number(sec.dataset.agEv)];
         sec.querySelector('[data-ag-wa]')?.addEventListener('click',()=>shareWhatsApp(x));
+        bindPronos(sec,x);
         sec.querySelectorAll('[data-ag-choice]').forEach(b=>b.onclick=()=>respond(x,b.dataset.agChoice));
         sec.querySelector('[data-ag-ev-edit]')?.addEventListener('click',()=>{editing=x.id;renderPanel();});
         sec.querySelector('[data-ag-resp-open]')?.addEventListener('click',()=>{respEditId=x.id;renderPanel();});
@@ -363,7 +440,7 @@
   function renderHome(force){
     const box=$('bptAgendaHome');if(!box)return;
     const e=nextEvent(),n=me();
-    const sig=[homeMode,homeShowAll,n,justCreatedId,e?JSON.stringify(eventsFor(e.date).map(x=>[x.id,x.date,x.time,x.location,x.mode,x.responses,x.responsesBy])):'none'].join('|');
+    const sig=[homeMode,homeShowAll,n,justCreatedId,e?JSON.stringify(eventsFor(e.date).map(x=>[x.id,x.date,x.time,x.location,x.mode,x.responses,x.responsesBy,x.pronos,pronoLocked(x)])):'none'].join('|');
     if(!force&&box.dataset.sig===sig)return;
     // 10.4.48 — Saisie en cours dans le formulaire : seuls les rafraîchissements automatiques sont bloqués.
     // Avant, un appui (qui donne le focus au bouton touché) empêchait aussi l'ouverture du formulaire « Modifier ».
@@ -386,12 +463,19 @@
       const g=grouped(e),mine=myChoice(e);
       // Partie qu'on vient de proposer (peut être une date plus lointaine que la prochaine partie).
       const created=justCreatedId?events.find(x=>x.id===justCreatedId)||null:null;
-      box.innerHTML=`<div class="bpt-ag-home-head"><div><div class="bpt-ag-kicker">${mine?'Prochaine partie':'Partie proposée · à vous de répondre'}</div>
+      // 10.4.187 — Pronos : résumé + invitation à pronostiquer (le détail et le vote sont dans l'Agenda).
+      const pr=pronosOf(e),myPr=myProno(e),prLocked=pronoLocked(e),prOpen=!prLocked&&pronoCandidates(e).length>=2;
+      const fav=type=>{const t=pronoTally(e,type);return t.length?`${esc(t[0].pick)} (${t[0].voters.length})`:'';};
+      const prLine=(prOpen||pr.length)?`<p class="bpt-ag-prono-line"><span>🔮 <b>Pronos</b> · ${pr.length?`${pr.length} prono${pr.length>1?'s':''}${fav('winner')?` · favori : ${fav('winner')}`:''}${fav('firstEliminated')?` · 1er éliminé : ${fav('firstEliminated')}`:''}`:'aucun prono pour l’instant'}${myPr?` · le tien : ${esc(myPr.winner||'—')} / ${esc(myPr.firstEliminated||'—')}`:''}</span>
+        <button type="button" class="bpt-ag-link bpt-ag-prono-go" data-ag-prono-open>${n&&prOpen&&!myPr?'🔮 Faire mon prono':'Voir les pronos'}</button></p>`:'';
+      const kicker=!mine?'Partie proposée · à vous de répondre':(n&&prOpen&&!myPr?'Prochaine partie · à toi de pronostiquer 🔮':'Prochaine partie');
+      box.innerHTML=`<div class="bpt-ag-home-head"><div><div class="bpt-ag-kicker">${kicker}</div>
           <h3>📅 ${esc(whenLabel(e.date))}</h3>
           <p class="bpt-ag-meta">${whereHtml(e)} · proposée par ${esc(e.createdBy||'—')}</p>
           ${eventsFor(e.date).filter(x=>x.id!==e.id).map(x=>`<button type="button" class="bpt-ag-link" data-ag-also="${esc(x.date)}">➕ Aussi ce jour-là : ${whereHtml(x)} · ${grouped(x).present.length} ✓</button>`).join('')}</div>${calLink}</div>
         ${n?choiceButtons(e):'<p class="muted">Connectez-vous pour répondre.</p>'}
         <p class="bpt-ag-present"><b>${g.present.length} présent${g.present.length>1?'s':''}</b>${g.present.length?' : '+g.present.map(esc).join(', '):''}${g.maybe.length?` · <span class="is-maybe">${g.maybe.length} peut-être</span>`:''}${g.absent.length?` · <span class="is-absent">${g.absent.length} absent${g.absent.length>1?'s':''}</span>`:''}</p>
+        ${prLine}
         ${homeShowAll?responsesHtml(e):''}
         ${created?`<div class="bpt-ag-wa-box"><div><b>Partie ${created.id===e.id?'':`du ${esc(longDate(created.date))} `}proposée ✓</b><small>Préviens le groupe : le message est prêt, il n'y a plus qu'à choisir la conversation.</small></div><div class="bpt-ag-wa-btns">${waButton('is-big')}<button type="button" class="bpt-ag-wa-later" data-ag-wa-close>Plus tard</button></div><button type="button" class="bpt-ag-wa-close" data-ag-wa-close aria-label="Fermer">×</button></div>`:''}
         <div class="bpt-ag-home-links"><button type="button" class="bpt-ag-link" data-ag-all>${homeShowAll?'Masquer les réponses':'Voir toutes les réponses'}</button>
@@ -402,6 +486,7 @@
       box.querySelector('[data-ag-all]').onclick=()=>{homeShowAll=!homeShowAll;renderHome(true);};
       box.querySelector('[data-ag-edit]')?.addEventListener('click',()=>{homeMode='form';renderHome(true);});
       box.querySelector('[data-ag-new]')?.addEventListener('click',()=>{homeMode='new';renderHome(true);});
+      box.querySelector('[data-ag-prono-open]')?.addEventListener('click',()=>{selectedIso=e.date;editing=false;const d=new Date(`${e.date}T12:00:00`);cursor=new Date(d.getFullYear(),d.getMonth(),1);openAgenda().then(()=>setTimeout(()=>document.querySelector('#bptAgendaPanel .bpt-ag-pronos')?.scrollIntoView({behavior:'smooth',block:'center'}),150));});
       box.querySelector('[data-ag-resp-home]')?.addEventListener('click',()=>{selectedIso=e.date;editing=false;respEditId=e.id;const d=new Date(`${e.date}T12:00:00`);cursor=new Date(d.getFullYear(),d.getMonth(),1);openAgenda();});
       box.querySelector('[data-ag-del]')?.addEventListener('click',async()=>{if(await (window.bptAsk||(m=>Promise.resolve(confirm(m))))('Supprimer cette partie ? Les réponses seront perdues.','Supprimer'))removeEvent(e);});
     }
@@ -481,6 +566,6 @@
     connect();
   }
 
-  window.BPTAgenda={render,openAgenda,events:()=>events.slice(),grouped,nextInvite,nextEvent,liveTodayEvent};
+  window.BPTAgenda={render,openAgenda,events:()=>events.slice(),grouped,nextInvite,nextEvent,liveTodayEvent,pronosOf,pronoCandidates,pronoLocked,setProno};
   document.readyState==='loading'?document.addEventListener('DOMContentLoaded',bind,{once:true}):bind();
 })();

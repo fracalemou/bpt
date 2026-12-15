@@ -38,7 +38,20 @@
     return {sorted,game:first.game,date:dateTxt(first.date),location:first.location||'',
       players:sorted.length,duration:durationTxt(sorted),hunters,kills,bounty,highlights,
       bingo:(()=>{try{return window.BPTBingo?.news?.(rows)||[];}catch(_e){return [];}})(), // 10.4.181
+      pronos:pronosData(recap), // 10.4.187
       stackFacts:(()=>{try{return (window.bptStackRecapItems?.(recap?.stacks)||[]).map(e=>`${e.title} : ${e.name} — ${e.text}`);}catch(_e){return [];}})()};
+  }
+  // 10.4.187 — 🔮 Pronos : qui avait vu juste (null si personne n'avait pronostiqué).
+  function pronosData(recap){
+    const rows=Array.isArray(recap?.betting?.rows)?recap.betting.rows:[];if(!rows.length)return null;
+    const hit=r=>r.hit!==undefined?!!r.hit:String(r.pick)===String(r.actual);
+    const by=new Map();
+    rows.filter(hit).forEach(r=>{const x=by.get(r.player)||{name:r.player,what:[],pts:0};x.what.push(r.type==='winner'?'vainqueur':'1er éliminé');x.pts+=r.type==='winner'?3:2;by.set(r.player,x);});
+    return {count:new Set(rows.map(r=>r.player)).size,seers:[...by.values()].sort((a,b)=>b.pts-a.pts||a.name.localeCompare(b.name,'fr'))};
+  }
+  function pronosLine(p){
+    if(!p)return '';
+    return p.seers.length?'Vu juste : '+p.seers.map(x=>`${x.name} (${x.what.join(' + ')}, +${x.pts} pts)`).join(', '):`Personne n’avait vu juste (${p.count} pronostiqueur${p.count>1?'s':''})`;
   }
   function fate(r){
     if(Number(r.place)===1)return 'Vainqueur';
@@ -57,6 +70,7 @@
       L.push(`${r.place}. ${r.player} — ${Number(r.points)||0} pt${Math.abs(Number(r.points)||0)>1?'s':''}${Number(r.kills)?` · ${r.kills} kill${r.kills>1?'s':''}`:''}${Number(r.gross)?` · ${euroTxt(r.gross)}`:''} — ${fate(r)}`);
     });
     if(d.bingo?.length){L.push('');L.push('BINGO DES ELIMINATIONS');d.bingo.forEach(n=>L.push('- '+window.BPTBingo.newsText(n)));}
+    if(d.pronos){L.push('');L.push('PRONOS');L.push('- '+pronosLine(d.pronos));}
     if(d.stackFacts?.length){L.push('');L.push('STACKS');d.stackFacts.forEach(t=>L.push('- '+t));}
     L.push('');
     L.push(`Détails : ${SITE_URL}`);
@@ -212,6 +226,12 @@
       });
       y+=8+10;
       if(d.bingo.length>4){ctx.fillStyle=P.sub;setFont(ctx,600,21);y+=24;ctx.fillText(`+ ${d.bingo.length-4} autre${d.bingo.length>5?'s':''} case${d.bingo.length>5?'s':''} cochée${d.bingo.length>5?'s':''} — détail dans l’appli`,M,y);}
+    }
+    // 10.4.187 — 🔮 Pronos : qui avait vu juste (une ligne)
+    if(d.pronos){
+      y+=30;ctx.fillStyle='#f2c853';setFont(ctx,900,30);ctx.fillText('PRONOS',M,y);y+=16;
+      ctx.fillStyle='rgba(255,255,255,.05)';roundRect(ctx,M,y,W-2*M,66,12);ctx.fill();
+      setFont(ctx,700,24);ctx.fillStyle='#ffffff';ctx.fillText(ellipsis(ctx,pronosLine(d.pronos),W-2*M-36),M+18,y+42);y+=66+10;
     }
     y+=30;
     ctx.textAlign='center';ctx.fillStyle=P.foot;setFont(ctx,600,24);ctx.fillText(SITE_URL.replace('https://',''),W/2,y);

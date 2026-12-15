@@ -2168,6 +2168,23 @@ function connectionDeviceLabel(){
     return {winner:make('wins',0.5),firstEliminated:make('firstOut',0.5)};
   }
 
+  // 10.4.187 — Pronos faits dans l'agenda avant la partie : repris au lancement du Live (choix limités aux joueurs
+  // de la partie ; un prono sur un joueur finalement absent est retiré). Plus d'argent : 3 pts / 2 pts.
+  function importAgendaPronos(selected){
+    const out={};
+    try{
+      const norm=v=>String(v||'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLocaleLowerCase('fr').trim();
+      const e=window.BPTAgenda?.liveTodayEvent?.();if(!e)return out;
+      const inGame=v=>(selected||[]).find(p=>norm(p)===norm(v))||'';
+      (window.BPTAgenda.pronosOf?.(e)||[]).forEach(p=>{
+        const w=inGame(p.winner),f=inGame(p.firstEliminated);if(!w&&!f)return;
+        const name=inGame(p.name)||String(p.name||'').trim();if(!name||/[.#$\[\]\/]/.test(name))return;
+        out[name]={winner:w,firstEliminated:f,confirmed:true,source:'agenda',updatedAt:Number(p.at)||Date.now()};
+      });
+    }catch(e){console.warn('BPT pronos agenda',e);}
+    return out;
+  }
+
   async function getWritablePredictionContext(){
     if(!isActive()||!current?.preGamePending||current?.startedAt)return null;
     const rawName=String(liveIdentityName()||'').trim();
@@ -2191,14 +2208,14 @@ function connectionDeviceLabel(){
     const result=await r.child('betting/bets').transaction(bets=>{
       bets=(bets&&typeof bets==='object')?bets:{};
       const previous=bets[name]||{};
-      bets[name]={...previous,[kind]:choice,confirmed:false,updatedAt:Date.now()};
+      bets[name]={...previous,[kind]:choice,confirmed:true,updatedAt:Date.now()}; // 10.4.187 : prono enregistré dès le choix
       return bets;
     });
     if(!result.committed)return false;
     await r.child('updatedAt').set(Date.now());
     const latest=await r.once('value');
     current=bptNormalizeLive3Levels(latest.val());
-    return !!current?.betting?.bets?.[name] && String(current.betting.bets[name][kind]||'')===choice && current.betting.bets[name].confirmed!==true;
+    return !!current?.betting?.bets?.[name] && String(current.betting.bets[name][kind]||'')===choice;
   }
 
   async function confirmLivePredictions(){
@@ -2277,7 +2294,7 @@ function connectionDeviceLabel(){
         mysteryBountyRevealed:false,mysteryBountyHunter:"",mysteryBountyEvent:null,liveAlerts:[],
         personalBounties:bountyMode==="individual"?drawPersonalBounties(selected):[],
         preGameBriefing:buildPreGameBriefing(selected),preGameRanking:ranking().map(p=>({name:p.name,points:Number(p.points)||0,gamesCount:Number(p.gamesCount)||0})),
-        betting:{stakeCents:50,odds:buildPredictionOdds(selected),bets:{}},preGamePending:true,
+        betting:{stakeCents:0,mode:'pronos',odds:buildPredictionOdds(selected),bets:importAgendaPronos(selected)},preGamePending:true,
         viewers:{},takeoverRequest:null,chat:[],paceAdaptive:$3("live3StructureMode")?.value==="adaptive"
       };
       await r.transaction(server=>{
@@ -2612,8 +2629,8 @@ function connectionDeviceLabel(){
     Object.entries(bets).forEach(([player,bet])=>{
       if(!bet?.confirmed||String(bet[type]||'')!==String(actual))return;
       const betKey=`${type}|${player}|${actual}`;if(existing.has(betKey))return;
-      const odd=Number(odds?.[type]?.[actual])||1.05,gross=Math.round(stake*odd),gain=(gross/100).toFixed(2).replace('.',',');
-      bptLive3QueueAlert(s,'🎲','PARI RÉUSSI · '+player,`${player} gagne ${gain} € sur son pari ${type==='winner'?'vainqueur':'1er éliminé'}.`,at,{category:'betting',player,betKey});
+      const pts=type==='winner'?3:2; // 10.4.187 : pronos sans argent
+      bptLive3QueueAlert(s,'🔮','PRONO RÉUSSI · '+player,`${player} avait vu juste : ${actual} ${type==='winner'?'vainqueur':'1er éliminé'} (+${pts} pts).`,at,{category:'betting',player,betKey});
       existing.add(betKey);
     });
   }
@@ -3022,7 +3039,7 @@ function connectionDeviceLabel(){
       // rafraîchissement du classement et résumé de fin.
       const result=await persistCompletedGame(rows,{showSummary:false});
 
-      await settleLivePredictions(state);
+      await settleLivePredictions(state,Number(rows[0]?.game)||null); // 10.4.187 : n° de la partie publiée (sinon la session était effacée du classement)
       await markLive3Published(state,rows,result?.synced===true);
       queueFinishedGameSummary(rows,state);
 
@@ -3048,14 +3065,15 @@ function connectionDeviceLabel(){
     }
   }
 
-  async function settleLivePredictions(state){
+  async function settleLivePredictions(state,gameNo=null){
     const betting=state?.betting;if(!betting||betting.settledAt)return;
     const dbx=window.bptFirebaseDb?.();if(!dbx?.ref)return;
     const winner=(state.players||[]).find(p=>Number(p.place)===1)?.name||state.winnerName||'';
     const first=(state.players||[]).filter(p=>Number(p.place)>0).sort((a,b)=>Number(b.place)-Number(a.place))[0]?.name||'';
     const session=String(state.sessionId||'');if(!session)return;
     const key=name=>encodeURIComponent(String(name||'')).replace(/%/g,'_');
-    const bets=betting.bets||{},odds=betting.odds||{},stake=Math.max(1,Number(betting.stakeCents)||50);
+    const bets=betting.bets||{},odds=betting.odds||{},PTS={winner:3,firstEliminated:2};
+    // 10.4.187 — Pronos sans argent : bon vainqueur 3 pts, bon 1er éliminé 2 pts (mises / gains à 0).
     await dbx.ref('bpt/bettingLedger').transaction(root=>{
       root=root||{};root.sessions=root.sessions||{};root.players=root.players||{};
       if(root.sessions[session])return root;
@@ -3064,15 +3082,14 @@ function connectionDeviceLabel(){
         if(!bet?.confirmed)return;
         for(const type of ['winner','firstEliminated']){
           const pick=String(bet[type]||'').trim();if(!pick)continue;
-          const odd=Number(odds?.[type]?.[pick])||1.05,actual=type==='winner'?winner:first,hit=pick===actual;
-          const gross=hit?Math.round(stake*odd):0,net=gross-stake,pk=key(player);
-          const rec=root.players[pk]||{name:player,stakedCents:0,grossWonCents:0,netCents:0,bets:[]};
-          rec.stakedCents=Number(rec.stakedCents||0)+stake;rec.grossWonCents=Number(rec.grossWonCents||0)+gross;rec.netCents=Number(rec.netCents||0)+net;
-          rec.bets=Array.isArray(rec.bets)?rec.bets:[];rec.bets.push({session,type,pick,actual,odds:odd,stakeCents:stake,grossWonCents:gross,netCents:net,at:Date.now()});root.players[pk]=rec;
-          sessionRows.push({player,type,pick,actual,odds:odd,stakeCents:stake,grossWonCents:gross,netCents:net});
+          const odd=Number(odds?.[type]?.[pick])||1.05,actual=type==='winner'?winner:first,hit=pick===actual,points=hit?PTS[type]:0,pk=key(player);
+          const rec=root.players[pk]||{name:player,stakedCents:0,grossWonCents:0,netCents:0,points:0,bets:[]};
+          rec.points=Number(rec.points||0)+points;
+          rec.bets=Array.isArray(rec.bets)?rec.bets:[];rec.bets.push({session,type,pick,actual,odds:odd,hit,points,stakeCents:0,grossWonCents:0,netCents:0,at:Date.now()});root.players[pk]=rec;
+          sessionRows.push({player,type,pick,actual,odds:odd,hit,points,kind:'prono',stakeCents:0,grossWonCents:0,netCents:0});
         }
       });
-      root.sessions[session]={session,season:String(db?.settings?.season||CURRENT_SEASON_KEY),gameNo:Number(state?.gameNo)||null,settledAt:Date.now(),winner,firstEliminated:first,rows:sessionRows};return root;
+      root.sessions[session]={session,season:String(db?.settings?.season||CURRENT_SEASON_KEY),gameNo:Number(gameNo)||Number(state?.gameNo)||null,settledAt:Date.now(),winner,firstEliminated:first,mode:'pronos',rows:sessionRows};return root;
     });
   }
 
