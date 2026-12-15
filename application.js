@@ -49,7 +49,17 @@ document.addEventListener("DOMContentLoaded",()=>{
 
 
 // 10.4.184 : option input → champ de saisie dans la fenêtre ; la promesse rend alors le texte saisi, ou null si annulé.
-function bptDialog({title="Information",message="",confirmText="OK",cancelText=null,danger=false,input=null}={}){
+// 10.4.186 : les fenêtres passent l'une après l'autre (file d'attente) au lieu de s'écraser ; la fenêtre s'affiche
+// aussi par-dessus le plein écran (mode TV) ; le focus revient où il était à la fermeture ; la touche Entrée qui a
+// déclenché le message ne le referme plus aussitôt.
+let bptDialogQueue=Promise.resolve();
+function bptDialog(opts={}){
+  const run=()=>bptDialogShow(opts);
+  const p=bptDialogQueue.then(run,run);
+  bptDialogQueue=p.catch(()=>{});
+  return p;
+}
+function bptDialogShow({title="Information",message="",confirmText="OK",cancelText=null,danger=false,input=null}={}){
   return new Promise(resolve=>{
     const backdrop=$("bptModalBackdrop");
     const titleEl=$("bptModalTitle");
@@ -80,6 +90,11 @@ function bptDialog({title="Information",message="",confirmText="OK",cancelText=n
       field.setAttribute("aria-label",input.label||title);
       messageEl.after(field);
     }
+    const mount=document.fullscreenElement||document.body;
+    if(backdrop.parentElement!==mount)mount.appendChild(backdrop);
+    let returnFocus=document.activeElement;
+    const onFocusIn=e=>{if(!backdrop.contains(e.target))returnFocus=e.target;};
+    document.addEventListener("focusin",onFocusIn);
     backdrop.style.display="flex";
 
     let settled=false;
@@ -93,21 +108,40 @@ function bptDialog({title="Information",message="",confirmText="OK",cancelText=n
       cancelBtn.onclick=null;
       backdrop.onclick=null;
       document.removeEventListener("keydown",onKey);
+      document.removeEventListener("focusin",onFocusIn);
+      if(returnFocus && returnFocus!==document.body && document.contains(returnFocus)){
+        try{returnFocus.focus({preventScroll:true});}catch(_e){}
+      }
       resolve(value);
     };
 
     const onKey=e=>{
-      if(e.key==="Escape")finish(false);
-      if(e.key==="Enter")finish(true);
+      if(e.key==="Escape"){e.preventDefault();finish(false);}
+      if(e.key==="Enter"){e.preventDefault();finish(true);}
     };
 
     confirmBtn.onclick=()=>finish(true);
     cancelBtn.onclick=()=>finish(false);
     backdrop.onclick=e=>{if(e.target===backdrop && cancelText)finish(false);};
-    document.addEventListener("keydown",onKey);
-    setTimeout(()=>(field||confirmBtn).focus(),0);
+    setTimeout(()=>{if(!settled){document.addEventListener("keydown",onKey);(field||confirmBtn).focus();}},0);
   });
 }
+// 10.4.186 — Messages d'information dans la fenêtre de l'appli : alert() du navigateur peut ne jamais s'afficher
+// (appli installée, « empêcher d'autres boîtes de dialogue »). Tous les alert() existants passent par ici ;
+// un message identique déjà affiché ou en attente n'est pas répété. Repli sur l'alert() natif si la fenêtre manque.
+const bptNativeAlert=window.alert.bind(window);
+const bptAlertPending=new Set();
+function bptAlert(message,title="Information"){
+  const text=String(message??"");
+  // Écran TV (lecture seule, clics bloqués) : une fenêtre « OK » y resterait affichée pour toujours.
+  if(window.BPTTv?.active){console.info("[BPT TV] message non affiché :",text);return Promise.resolve(true);}
+  if(!document.getElementById("bptModalBackdrop")){bptNativeAlert(text);return Promise.resolve(true);}
+  if(bptAlertPending.has(text))return Promise.resolve(true);
+  bptAlertPending.add(text);
+  return bptDialog({title,message:text,confirmText:"OK"}).finally(()=>bptAlertPending.delete(text));
+}
+window.bptAlert=bptAlert;
+window.alert=message=>{bptAlert(message);};
 // Saisie dans la fenêtre de l'appli (remplace prompt() du navigateur, qui peut être bloqué).
 function bptPrompt(message,title="Saisie",confirmText="Valider",opts={}){
   return bptDialog({title,message,confirmText,cancelText:"Annuler",input:{...opts}});
