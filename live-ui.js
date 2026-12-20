@@ -411,9 +411,10 @@
     const dlg=$('bpt484Dialog');if(!dlg)return;dlg.dataset.panel='stack';dlg.dataset.stackPlayer=name;
     dlg.querySelector('[data-back-stacks]')?.addEventListener('click',()=>openStackTracking());
     dlg.querySelector('[data-del-last]')?.addEventListener('click',async e=>{
+      const b=e.currentTarget; // 10.4.192 — lu AVANT l'attente : après la confirmation (bptAsk), currentTarget vaut null et la suppression échouait
       const prev=hist.length>1?hist[hist.length-2]:null;
       if(!await (window.bptAsk||(m=>Promise.resolve(confirm(m))))(`Supprimer ton dernier relevé (${fmt(last.total)} jetons, niveau ${last.level||'—'}) ?\n${prev?`Ton stack affiché redeviendra ${fmt(prev.total)} (relevé précédent).`:'Tu n’auras plus aucun relevé pour cette partie.'}`))return;
-      const b=e.currentTarget;b.disabled=true;
+      b.disabled=true;
       try{await store.remove(last.id);}
       catch(err){b.disabled=false;alert('Suppression impossible : '+(err?.message||'connexion indisponible'));}
     });
