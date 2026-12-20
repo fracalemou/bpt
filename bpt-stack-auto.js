@@ -427,13 +427,10 @@
     body.querySelectorAll('#bptStackSel,#bptStackAI,#bptStackAIProv,#bptStackThick,#bptStackAIPrx,#bptStackAIGem,#bptStackAIAnt').forEach(el=>el.remove());
     const home=document.createElement('div');home.id='bptStackHome';
     home.innerHTML='<p id="bptStackHomeMsg" class="bpt-stack-tip" aria-live="polite"></p>'+
-      '<button type="button" id="bptStackGoQuick" class="bpt-home-btn bpt-home-quick"><strong>⚡ Saisie rapide</strong><small>Tape ton total ou règle-le au curseur — quelques secondes</small></button>'+
-      '<button type="button" id="bptStackGoManual" class="bpt-home-btn"><strong>Comptage manuel</strong><small>Compter les jetons couleur par couleur</small></button>'+
-      '<button type="button" id="bptStackGoAI" class="bpt-home-btn bpt-home-ai"><strong>Analyse par IA</strong><small>Ouvre l’appareil photo ou la galerie, puis analyse avec le service du club</small></button>'+
-      '<div id="bptStackHist"></div>';
+      '<div id="bptStackHist"></div>'; // 10.4.191 — plus de choix de mode : seule la saisie rapide (clavier ou curseur) est proposée
     body.insertBefore(home,body.firstChild);
     const toolbar=document.createElement('div');toolbar.id='bptStackWorkBar';toolbar.className='bpt-stack-actions';
-    toolbar.innerHTML='<button type="button" id="bptStackBack">← Retour</button><button type="button" id="bptStackRetry">Nouvelle photo IA</button><button type="button" id="bptStackRetrySame" style="display:none">Réessayer cette photo</button>';
+    toolbar.innerHTML='<button type="button" id="bptStackBack">Annuler</button><button type="button" id="bptStackRetry">Nouvelle photo IA</button><button type="button" id="bptStackRetrySame" style="display:none">Réessayer cette photo</button>';
     body.insertBefore(toolbar,home.nextSibling);
     const quickPanel=document.createElement('div');quickPanel.id='bptStackQuick';quickPanel.className='bpt-stack-quick';quickPanel.style.display='none';
     quickPanel.innerHTML='<label for="bptStackQuickInput">Mon stack</label>'+
@@ -446,18 +443,17 @@
     validateButton.className='bpt-stack-validate';validateButton.textContent='Valider le stack';
     const actions=body.querySelector('.bpt-stack-actions:not(#bptStackWorkBar)');if(!actions)return;
     actions.parentNode.insertBefore(validateButton,actions);
+    validateButton.after(toolbar); // 10.4.191 — « Annuler » sous « Valider le stack », pas en tête de fenêtre
     // 10.4.164 — bouton « ↺ Comme mon dernier relevé » retiré (demande utilisateur) : chaque saisie part de 0.
 
-    $('bptStackGoManual').addEventListener('click',startManual);
-    $('bptStackGoQuick').addEventListener('click',startQuick);
-    $('bptStackQuickRange').addEventListener('input',e=>quickSet(e.target.value,'range'));
-    $('bptStackQuickInput').addEventListener('input',e=>quickSet(quickParse(e.target.value),'input'));
+    $('bptStackQuickRange').addEventListener('input',e=>{quickSet(e.target.value,'range');status('');});
+    $('bptStackQuickInput').addEventListener('input',e=>{quickSet(quickParse(e.target.value),'input');status('');});
     $('bptStackQuickInput').addEventListener('blur',e=>{const n=quickParse(e.target.value);e.target.value=n?fmt(n):'';});
     $('bptStackQuickInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();validate();}});
-    $('bptStackGoAI').addEventListener('click',selectPhoto);
     $('bptStackRetry').addEventListener('click',selectPhoto);
     $('bptStackRetrySame').addEventListener('click',()=>{if(lastPhotoFile&&!busy)processPhoto(lastPhotoFile);});
-    $('bptStackBack').addEventListener('click',()=>goHome());
+    // 10.4.191 — « Annuler » ferme le compteur sans rien enregistrer
+    $('bptStackBack').addEventListener('click',()=>{goHome();if(typeof root.BPTStackScanner?.close==='function')root.BPTStackScanner.close();});
     validateButton.addEventListener('click',validate);
     $('bptStackFile').addEventListener('change',event=>{
       const file=event.target.files&&event.target.files[0];if(file)processPhoto(file);
@@ -470,12 +466,8 @@
       if(take){const entry=hist.find(x=>x.id===take.dataset.hr);if(entry){startManual();editingIndex=entry.id;refreshLastButton();applyCounts(compatibleCounts(entry.counts));status('Modification de ce relevé : valide pour synchroniser la correction.');}}
     });
     document.addEventListener('bpt-stack-records-updated',()=>{if(step==='home')renderHistory();else refreshLastButton();});
-    // Réveille le serveur IA (connexion TLS + démarrage du Worker) dès l'ouverture du scanner : la photo part ensuite plus vite.
-    let warmAt=0;
-    function warmUp(){const url=String(root.BPT_AI_CONFIG&&root.BPT_AI_CONFIG.proxyUrl||'').trim();
-      if(!/^https:\/\//i.test(url)||Date.now()-warmAt<240000)return;warmAt=Date.now();
-      try{fetch(url,{method:'GET',mode:'no-cors',cache:'no-store'}).catch(()=>{});}catch(_){/* sans importance */}}
-    document.addEventListener('click',event=>{if(event.target.closest('.bpt-stack-open')){if(root.BPTStackSync?.eligibility?.()?.ok===false)return;goHome();warmUp();}});
+    // 10.4.191 — le compteur s'ouvre directement sur la saisie rapide (comptage par couleur et analyse IA retirés)
+    document.addEventListener('click',event=>{if(event.target.closest('.bpt-stack-open')){if(root.BPTStackSync?.eligibility?.()?.ok===false)return;startQuick();}});
     // 10.4.170 — boutons « Comptage stack » masqués si la personne identifiée n'est pas un joueur en lice de la partie
     const syncOpenButtons=()=>{const ok=root.BPTStackSync?.eligibility?.()?.ok!==false;
       document.querySelectorAll('.bpt-stack-open').forEach(b=>{const v=ok?'':'none';if(b.style.display!==v)b.style.display=v;});};

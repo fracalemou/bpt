@@ -12,7 +12,7 @@
   function ensureBanner(){
     let el=document.getElementById(ID);if(el)return el;
     el=document.createElement('aside');el.id=ID;el.hidden=true;el.setAttribute('role','status');el.setAttribute('aria-live','polite');
-    el.innerHTML='<div class="bpt-reminder-title">Nouveau niveau de blind</div><p>Tu peux actualiser ton stack maintenant, sans interrompre le chronomètre.</p><div class="bpt-reminder-actions"><button type="button" data-stack-reminder="open">Compter mon stack</button><button type="button" data-stack-reminder="ignore">Ignorer</button></div>';
+    el.innerHTML='<div class="bpt-reminder-title">Nouveau niveau de blind</div><p>Tu peux actualiser ton stack maintenant, sans interrompre le chronomètre.</p><div class="bpt-reminder-actions"><button type="button" data-stack-reminder="open">Mettre à jour mon stack</button><button type="button" data-stack-reminder="ignore">Ignorer</button></div>';
     el.addEventListener('click',event=>{
       const btn=event.target.closest('button[data-stack-reminder]');if(!btn)return;
       const key=el.dataset.key||'';if(key)dismiss(key);hide();
