@@ -321,11 +321,14 @@
     ['winner','firstEliminated'].forEach(type=>{
       const card=document.createElement('div');card.className='bptll-bet-card';
       const head=document.createElement('div');head.className='bptll-bet-head';
-      head.innerHTML='<strong>'+(type==='winner'?'Vainqueur':'1er éliminé')+'</strong><span>'+(type==='winner'?'3 pts':'2 pts')+'</span>';
+      // 10.4.190 — cote de chaque joueur affichée ; points gagnés = cote figée au choix
+      const B=window.BPTBetting,odds=st?.betting?.odds||{},F=v=>B?.fmtOdd?B.fmtOdd(v):String(v);
+      const oddFor=name=>me[type]===name&&Number(me[type+'Odds'])>0?Number(me[type+'Odds']):Number(odds?.[type]?.[name])||0;
+      head.innerHTML='<strong>'+(type==='winner'?'Vainqueur':'1er éliminé')+'</strong><span>'+(me[type]&&oddFor(me[type])?'+'+F(oddFor(me[type]))+' pts si réussi':'points = cote')+'</span>';
       const sel=document.createElement('select');sel.className='bptll-select';sel.disabled=!can; // 10.4.187 : modifiable jusqu'au lancement
       const none=document.createElement('option');none.value='';none.textContent='Pas de prono';sel.append(none);
       players.slice().sort((a,b)=>a.localeCompare(b,'fr')).forEach(name=>{
-        const o=document.createElement('option');o.value=name;o.textContent=name;o.selected=me[type]===name;sel.append(o)
+        const o=document.createElement('option');o.value=name;o.textContent=name+(oddFor(name)?' · cote '+F(oddFor(name)):'');o.selected=me[type]===name;sel.append(o)
       });
       sel.addEventListener('change',async()=>{await api()?.setLivePrediction?.(type,sel.value);render(true)});
       card.append(head,sel);mineGrid.append(card);

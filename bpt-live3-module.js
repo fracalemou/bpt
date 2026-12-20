@@ -2169,7 +2169,7 @@ function connectionDeviceLabel(){
   }
 
   // 10.4.187 — Pronos faits dans l'agenda avant la partie : repris au lancement du Live (choix limités aux joueurs
-  // de la partie ; un prono sur un joueur finalement absent est retiré). Plus d'argent : 3 pts / 2 pts.
+  // de la partie ; un prono sur un joueur finalement absent est retiré). Plus d'argent : points = cote (10.4.190).
   function importAgendaPronos(selected){
     const out={};
     try{
@@ -2180,6 +2180,9 @@ function connectionDeviceLabel(){
         const w=inGame(p.winner),f=inGame(p.firstEliminated);if(!w&&!f)return;
         const name=inGame(p.name)||String(p.name||'').trim();if(!name||/[.#$\[\]\/]/.test(name))return;
         out[name]={winner:w,firstEliminated:f,confirmed:true,source:'agenda',updatedAt:Number(p.at)||Date.now()};
+        // 10.4.190 — cote figée au vote dans l'agenda, conservée si le choix reste dans la partie
+        if(w&&Number(p.winnerOdds)>0)out[name].winnerOdds=Number(p.winnerOdds);
+        if(f&&Number(p.firstEliminatedOdds)>0)out[name].firstEliminatedOdds=Number(p.firstEliminatedOdds);
       });
     }catch(e){console.warn('BPT pronos agenda',e);}
     return out;
@@ -2209,6 +2212,9 @@ function connectionDeviceLabel(){
       bets=(bets&&typeof bets==='object')?bets:{};
       const previous=bets[name]||{};
       bets[name]={...previous,[kind]:choice,confirmed:true,updatedAt:Date.now()}; // 10.4.187 : prono enregistré dès le choix
+      // 10.4.190 — cote de la partie figée au moment du choix (points gagnés = cote)
+      const odd=choice?Number(server?.betting?.odds?.[kind]?.[choice])||0:0;
+      if(odd>0)bets[name][kind+'Odds']=odd;else delete bets[name][kind+'Odds'];
       return bets;
     });
     if(!result.committed)return false;
@@ -2226,6 +2232,7 @@ function connectionDeviceLabel(){
       bets=(bets&&typeof bets==='object')?bets:{};
       const previous=bets[name]||{};
       bets[name]={winner:String(previous.winner||''),firstEliminated:String(previous.firstEliminated||''),confirmed:true,updatedAt:Date.now()};
+      for(const t of ['winnerOdds','firstEliminatedOdds'])if(Number(previous[t])>0)bets[name][t]=Number(previous[t]); // 10.4.190
       return bets;
     });
     if(!result.committed)return false;
@@ -2629,8 +2636,9 @@ function connectionDeviceLabel(){
     Object.entries(bets).forEach(([player,bet])=>{
       if(!bet?.confirmed||String(bet[type]||'')!==String(actual))return;
       const betKey=`${type}|${player}|${actual}`;if(existing.has(betKey))return;
-      const pts=type==='winner'?3:2; // 10.4.187 : pronos sans argent
-      bptLive3QueueAlert(s,'🔮','PRONO RÉUSSI · '+player,`${player} avait vu juste : ${actual} ${type==='winner'?'vainqueur':'1er éliminé'} (+${pts} pts).`,at,{category:'betting',player,betKey});
+      const B=window.BPTBetting,pts=B?.pronoPoints?B.pronoPoints(bet,type,odds):(type==='winner'?3:2); // 10.4.190 : points = cote
+      const ptsTxt=B?.fmtPts?B.fmtPts(pts):String(pts);
+      bptLive3QueueAlert(s,'🔮','PRONO RÉUSSI · '+player,`${player} avait vu juste : ${actual} ${type==='winner'?'vainqueur':'1er éliminé'} (+${ptsTxt} pts).`,at,{category:'betting',player,betKey});
       existing.add(betKey);
     });
   }
@@ -3072,8 +3080,9 @@ function connectionDeviceLabel(){
     const first=(state.players||[]).filter(p=>Number(p.place)>0).sort((a,b)=>Number(b.place)-Number(a.place))[0]?.name||'';
     const session=String(state.sessionId||'');if(!session)return;
     const key=name=>encodeURIComponent(String(name||'')).replace(/%/g,'_');
-    const bets=betting.bets||{},odds=betting.odds||{},PTS={winner:3,firstEliminated:2};
-    // 10.4.187 — Pronos sans argent : bon vainqueur 3 pts, bon 1er éliminé 2 pts (mises / gains à 0).
+    const bets=betting.bets||{},odds=betting.odds||{},B=window.BPTBetting;
+    // 10.4.190 — Pronos sans argent : un prono réussi rapporte autant de points que la cote figée au vote (mises / gains à 0).
+    const ptsOf=(bet,type)=>B?.pronoPoints?B.pronoPoints(bet,type,odds):({winner:3,firstEliminated:2})[type];
     await dbx.ref('bpt/bettingLedger').transaction(root=>{
       root=root||{};root.sessions=root.sessions||{};root.players=root.players||{};
       if(root.sessions[session])return root;
@@ -3082,9 +3091,9 @@ function connectionDeviceLabel(){
         if(!bet?.confirmed)return;
         for(const type of ['winner','firstEliminated']){
           const pick=String(bet[type]||'').trim();if(!pick)continue;
-          const odd=Number(odds?.[type]?.[pick])||1.05,actual=type==='winner'?winner:first,hit=pick===actual,points=hit?PTS[type]:0,pk=key(player);
+          const odd=(B?.oddOf?B.oddOf(bet,type,odds):Number(odds?.[type]?.[pick]))||1.05,actual=type==='winner'?winner:first,hit=pick===actual,points=hit?ptsOf(bet,type):0,pk=key(player);
           const rec=root.players[pk]||{name:player,stakedCents:0,grossWonCents:0,netCents:0,points:0,bets:[]};
-          rec.points=Number(rec.points||0)+points;
+          rec.points=Math.round((Number(rec.points||0)+points)*10)/10;
           rec.bets=Array.isArray(rec.bets)?rec.bets:[];rec.bets.push({session,type,pick,actual,odds:odd,hit,points,stakeCents:0,grossWonCents:0,netCents:0,at:Date.now()});root.players[pk]=rec;
           sessionRows.push({player,type,pick,actual,odds:odd,hit,points,kind:'prono',stakeCents:0,grossWonCents:0,netCents:0});
         }

@@ -2424,7 +2424,8 @@ let lastGameSummaryRows=[];
 
 
 // 10.4.187 — Pronos sans argent : bon vainqueur 3 pts, bon 1er éliminé 2 pts.
-const BPT_PRONO_POINTS={winner:3,firstEliminated:2};
+const BPT_PRONO_POINTS={winner:3,firstEliminated:2}; // 10.4.190 : barème des anciens pronos sans cote ; désormais points = cote
+const bptFmtPts=v=>(Math.round(Number(v)*10)/10).toLocaleString('fr-FR',{maximumFractionDigits:1});
 function bptPronoRowPoints(row){
   if(Number.isFinite(Number(row?.points))&&row?.points!==undefined&&row?.points!==null)return Number(row.points);
   const hit=row?.hit!==undefined?!!row.hit:(String(row?.pick||'')!==''&&String(row?.pick)===String(row?.actual||''));
@@ -2441,10 +2442,11 @@ function buildLiveBettingRecap(state){
     for(const type of ['winner','firstEliminated']){
       const pick=String(bet[type]||'').trim();if(!pick)continue;
       const actual=type==='winner'?winner:first,hit=pick===actual;
-      rows.push({player,type,pick,actual,hit,points:hit?BPT_PRONO_POINTS[type]:0,kind:'prono'});
+      const odd=window.BPTBetting?.oddOf?.(bet,type,betting.odds)||0; // 10.4.190 : points = cote figée au vote
+      rows.push({player,type,pick,actual,hit,odds:odd||undefined,points:hit?(window.BPTBetting?.pronoPoints?.(bet,type,betting.odds)??BPT_PRONO_POINTS[type]):0,kind:'prono'});
     }
   });
-  return {rows,kind:'prono',totalPoints:rows.reduce((s,r)=>s+r.points,0),hits:rows.filter(r=>r.hit).length};
+  return {rows,kind:'prono',totalPoints:Math.round(rows.reduce((s,r)=>s+r.points,0)*10)/10,hits:rows.filter(r=>r.hit).length};
 }
 
 function buildFinishedRecap(state){
@@ -2531,7 +2533,7 @@ function finishedRecapSections(rows){
     // 10.4.187 — Pronos (anciens bilans avec mises : affichés en points, comme le classement).
     const betLabel=t=>t==='winner'?'Vainqueur':'1er éliminé',rows=recap.betting.rows.map(b=>({...b,hit:b.hit!==undefined?!!b.hit:String(b.pick)===String(b.actual),points:bptPronoRowPoints(b)}));
     const seers=[...new Set(rows.filter(r=>r.hit).map(r=>r.player))];
-    h+='<section class="bpt-recap-section"><h3>🔮 Pronos</h3><p>'+(seers.length?'Ils avaient vu juste : <b>'+seers.map(esc).join(', ')+'</b>':'Personne n’avait vu juste cette fois.')+'</p><div class="bpt-recap-bets-table"><div class="bpt-recap-bets-row head"><b>Joueur</b><b>Prono</b><b>Choix</b><b>Résultat</b><b>Points</b></div>'+rows.map(b=>`<div class="bpt-recap-bets-row"><strong>${esc(b.player)}</strong><span>${betLabel(b.type)}</span><span>${esc(b.pick)}</span><span class="${b.hit?'is-hit':'is-miss'}">${b.hit?'✓ Vu juste':'✕ Raté'}</span><b class="${b.hit?'is-hit':'is-miss'}">${b.points?'+'+b.points+' pts':'0'}</b></div>`).join('')+'</div></section>';
+    h+='<section class="bpt-recap-section"><h3>🔮 Pronos</h3><p>'+(seers.length?'Ils avaient vu juste : <b>'+seers.map(esc).join(', ')+'</b>':'Personne n’avait vu juste cette fois.')+'</p><div class="bpt-recap-bets-table"><div class="bpt-recap-bets-row head"><b>Joueur</b><b>Prono</b><b>Choix</b><b>Résultat</b><b>Points</b></div>'+rows.map(b=>`<div class="bpt-recap-bets-row"><strong>${esc(b.player)}</strong><span>${betLabel(b.type)}</span><span>${esc(b.pick)}${Number(b.odds)>0?' <small>(cote '+bptFmtPts(b.odds)+')</small>':''}</span><span class="${b.hit?'is-hit':'is-miss'}">${b.hit?'✓ Vu juste':'✕ Raté'}</span><b class="${b.hit?'is-hit':'is-miss'}">${b.points?'+'+bptFmtPts(b.points)+' pts':'0'}</b></div>`).join('')+'</div></section>';
   }
   if(recap.highlights.length)h+='<section class="bpt-recap-section"><h3>🏅 Records et accomplissements</h3>'+items(recap.highlights)+'</section>';
   const stackItems=bptStackRecapItems(recap.stacks);
@@ -3952,12 +3954,12 @@ async function renderBettingRanking(){
     relevant.forEach(s=>(s.rows||[]).forEach(row=>{
       const name=String(row.player||'').trim();if(!name)return;
       const item=by.get(name)||{name,pronos:0,hits:0,points:0,games:new Set()};
-      const pts=bptPronoRowPoints(row);item.pronos++;item.points+=pts;if(pts>0)item.hits++;item.games.add(String(s.session||''));
+      const pts=bptPronoRowPoints(row);item.pronos++;item.points=Math.round((item.points+pts)*10)/10;if(pts>0)item.hits++;item.games.add(String(s.session||''));
       by.set(name,item);
     }));
     const rows=[...by.values()].sort((a,b)=>b.points-a.points||b.hits-a.hits||a.pronos-b.pronos||a.name.localeCompare(b.name,'fr'));
     const pct=r=>r.pronos?Math.round(100*r.hits/r.pronos)+' %':'—',top=rows[0]&&rows[0].points>0?rows[0]:null;
-    panel.innerHTML=`<div class="combined-block-content"><h2>🔮 Classement des pronostiqueurs</h2><p class="bpt-betting-ranking-note">${all?'Cumul de toutes les saisons':'Saison '+seasonDisplayName(selectedSeasonKey)} · bon vainqueur 3 pts · bon 1er éliminé 2 pts · sans argent.</p>${top?`<div class="bpt-betting-ranking-total"><div><span>🔮 Devin ${all?'toutes saisons':'de la saison'}</span><strong>${esc(top.name)}</strong></div><div><span>Points</span><strong>${top.points} pts</strong></div><div><span>Pronos réussis</span><strong>${top.hits} / ${top.pronos}</strong></div></div>`:''}${rows.length?`<div class="tablewrap"><table class="bpt-betting-table"><thead><tr><th>Rang</th><th>Joueur</th><th>Points</th><th>Réussis</th><th>Réussite</th><th>Parties</th></tr></thead><tbody>${rows.map((r,i)=>`<tr><td>${i+1}</td><td><strong>${esc(r.name)}</strong></td><td><b>${r.points}</b></td><td>${r.hits} / ${r.pronos}</td><td>${pct(r)}</td><td>${r.games.size}</td></tr>`).join('')}</tbody></table></div>`:'<p class="bpt-betting-ranking-note">Aucun prono enregistré pour cette période. Les pronos se font dans l’Agenda avant la partie, ou au lancement du Live.</p>'}</div>`;
+    panel.innerHTML=`<div class="combined-block-content"><h2>🔮 Classement des pronostiqueurs</h2><p class="bpt-betting-ranking-note">${all?'Cumul de toutes les saisons':'Saison '+seasonDisplayName(selectedSeasonKey)} · un prono réussi rapporte autant de points que sa cote · sans argent.</p>${top?`<div class="bpt-betting-ranking-total"><div><span>🔮 Devin ${all?'toutes saisons':'de la saison'}</span><strong>${esc(top.name)}</strong></div><div><span>Points</span><strong>${bptFmtPts(top.points)} pts</strong></div><div><span>Pronos réussis</span><strong>${top.hits} / ${top.pronos}</strong></div></div>`:''}${rows.length?`<div class="tablewrap"><table class="bpt-betting-table"><thead><tr><th>Rang</th><th>Joueur</th><th>Points</th><th>Réussis</th><th>Réussite</th><th>Parties</th></tr></thead><tbody>${rows.map((r,i)=>`<tr><td>${i+1}</td><td><strong>${esc(r.name)}</strong></td><td><b>${bptFmtPts(r.points)}</b></td><td>${r.hits} / ${r.pronos}</td><td>${pct(r)}</td><td>${r.games.size}</td></tr>`).join('')}</tbody></table></div>`:'<p class="bpt-betting-ranking-note">Aucun prono enregistré pour cette période. Les pronos se font dans l’Agenda avant la partie, ou au lancement du Live.</p>'}</div>`;
   }catch(e){console.warn('Classement pronos',e);panel.innerHTML='<p class="bpt-betting-ranking-note">Impossible de charger le classement des pronostiqueurs.</p>';}
 }
 

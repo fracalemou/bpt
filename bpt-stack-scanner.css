@@ -63,3 +63,13 @@
 .bpt-stack-step-big .bpt-stack-line button{width:44px;font-size:15px;font-weight:800}
 #bptStackLast{background:#315a43;border-color:#7fb08f;font-weight:700}
 @media(max-width:420px){.bpt-stack-step-big .bpt-stack-line{grid-template-columns:14px minmax(0,1fr) 38px 44px 38px}.bpt-stack-step-big .bpt-stack-line button{width:38px;font-size:13px}}
+
+/* 10.4.190 — saisie rapide du stack : total au clavier ou au curseur */
+.bpt-home-quick{border-color:#d9b45a;background:#3a3420}
+.bpt-home-quick strong{color:#f4d177}
+.bpt-stack-quick{margin-top:12px;padding:14px;border-radius:12px;background:#315a43}
+.bpt-stack-quick label{display:block;color:#cadad0;font-size:13px;margin-bottom:6px}
+.bpt-stack-quick input[type=text]{display:block;width:100%;box-sizing:border-box;padding:10px 12px;border-radius:10px;border:1px solid #7fa58b;background:#1c2d25;color:#f4d177;font-family:inherit;font-weight:800;font-size:30px;line-height:1.1;text-align:center}
+.bpt-stack-quick input[type=range]{display:block;width:100%;margin:18px 0 4px;height:32px;accent-color:#f4d177;touch-action:pan-y}
+.bpt-stack-quick-scale{display:flex;justify-content:space-between;color:#cadad0;font-size:11px}
+.bpt-stack-quick-hint{margin:10px 0 0;color:#e9f2ef;font-size:14px;text-align:center}

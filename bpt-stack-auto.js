@@ -105,15 +105,17 @@
   }
 
   function setStep(next){step=next;const home=next==='home';
+    const quick=!home&&mode==='rapide',chipsMode=!home&&!quick; // 10.4.190 — saisie rapide : ni lignes de jetons ni total par couleur
     show($('bptStackHome'),home);
     show($('bptStackWorkBar'),!home,'flex');
     show($('bptStackValidate'),!home);
-    show($('bptStackLines'),!home);
-    show($('bptStackStepBar'),!home,'flex');
+    show($('bptStackQuick'),quick);
+    show($('bptStackLines'),chipsMode);
+    show($('bptStackStepBar'),chipsMode,'flex');
     show($('bptStackAutoStatus'),!home);
     show($('bptStackMessage'),!home);
-    for(const s of document.querySelectorAll('#bptStackModal .bpt-stack-summary'))show(s,!home,'flex');
-    for(const a of document.querySelectorAll('#bptStackModal .bpt-stack-actions:not(#bptStackWorkBar)'))show(a,!home,'flex');
+    for(const s of document.querySelectorAll('#bptStackModal .bpt-stack-summary'))show(s,chipsMode,'flex');
+    for(const a of document.querySelectorAll('#bptStackModal .bpt-stack-actions:not(#bptStackWorkBar)'))show(a,chipsMode,'flex');
     show($('bptStackPhotoWrap'),!home&&mode==='ia'&&!!imageCanvas);
     show($('bptStackRetry'),!home&&mode==='ia');
     show($('bptStackRetrySame'),!home&&mode==='ia'&&samePhotoRetryAvailable);
@@ -133,24 +135,49 @@
     setStep('home');
   }
   function startManual(){requestNo++;stopAI();lastPhotoFile=null;samePhotoRetryAvailable=false;mode='manuel';imageCanvas=null;busy=false;editingIndex=null;reset();setStep('work');status('Indique tes quantités par couleur, puis valide le comptage.');}
+  // 10.4.190 — SAISIE RAPIDE : le total du stack tapé au clavier ou réglé au curseur, sans détail par couleur.
+  // Curseur de 0 à la totalité des jetons en jeu (joueurs × tapis de départ) ; départ = dernier relevé, sinon tapis de départ.
+  function liveState(){try{return root.BPTLive3?.getState?.()||null}catch(_){return null}}
+  function quickParse(v){const n=Number.parseInt(String(v??'').replace(/\D/g,''),10);return Number.isFinite(n)?Math.min(100000000,n):0;}
+  function quickRefresh(total){const s=liveState(),lv=s?.levels?.[Number(s?.levelIndex)||0],bb=Number(lv?.bb)||0;
+    const hint=$('bptStackQuickHint');if(!hint)return;
+    const last=historyGet()[0];
+    hint.textContent=(total>0?fmt(total)+' jetons'+(bb>0?' ≈ '+(total/bb).toLocaleString('fr-FR',{maximumFractionDigits:1})+' BB':''):'Indique ton stack')+
+      (last?' · dernier relevé '+fmt(last.total||0):'');}
+  function quickSet(total,from){total=Math.max(0,Math.min(100000000,Math.round(Number(total)||0)));
+    const input=$('bptStackQuickInput'),range=$('bptStackQuickRange');
+    if(range){if(total>Number(range.max))range.max=String(Math.ceil(total/Number(range.step||100))*Number(range.step||100));if(from!=='range')range.value=String(total);}
+    if(input&&from!=='input')input.value=total?fmt(total):'';
+    quickRefresh(total);}
+  function startQuick(){requestNo++;stopAI();lastPhotoFile=null;samePhotoRetryAvailable=false;mode='rapide';imageCanvas=null;busy=false;editingIndex=null;hideAnalysis();
+    const s=liveState(),start=Math.max(100,Number(s?.startStack)||20000),players=Math.max(1,(s?.players||[]).length);
+    const max=players*start,stepV=max>=200000?500:100,range=$('bptStackQuickRange');
+    if(range){range.min='0';range.step=String(stepV);range.max=String(max);}
+    const maxLabel=$('bptStackQuickMax');if(maxLabel)maxLabel.textContent=fmt(max);
+    const last=historyGet()[0];
+    setStep('work');quickSet(last?.total||start);
+    status(last?'Ton dernier relevé est prérempli : ajuste au curseur ou tape ton total, puis valide.':'Tapis de départ prérempli : ajuste au curseur ou tape ton total, puis valide.');
+    const input=$('bptStackQuickInput');if(input){try{input.focus({preventScroll:true});input.select();}catch(_){}}}
   function selectPhoto(){if(busy)return;const input=$('bptStackFile');if(!input)return;
     mode='ia';input.value='';input.click(); // déclenche le sélecteur/caméra à la demande du joueur
   }
 
   async function validate(){if(busy){status('L’analyse est encore en cours.');return;}
-    const counts=readCounts(),chips=KEYS.reduce((sum,k)=>sum+counts[k],0);
-    if(!chips){status('Le stack est vide. Aucun relevé enregistré.');return;}
-    const total=totalOf(counts),id=editingIndex;
+    const quick=mode==='rapide';
+    const counts=quick?null:readCounts(),chips=quick?null:KEYS.reduce((sum,k)=>sum+counts[k],0);
+    if(!quick&&!chips){status('Le stack est vide. Aucun relevé enregistré.');return;}
+    const total=quick?quickParse($('bptStackQuickInput')?.value):totalOf(counts),id=editingIndex;
+    if(quick&&!(total>0)){status('Indique un stack supérieur à 0. Aucun relevé enregistré.');return;}
     busy=true;const button=$('bptStackValidate');if(button)button.disabled=true;
     status('Synchronisation du stack avec les autres joueurs…');
     try{
       const sync=root.BPTStackSync;if(!sync)throw new Error('Module de synchronisation indisponible.');
-      const record={counts,total,chips,mode:id?'manuel':(mode==='ia'?'IA':'manuel')};
+      const record={counts,total,chips,mode:quick?'rapide':id?'manuel':(mode==='ia'?'IA':'manuel')};
       if(id)await sync.update(id,record);else await sync.save(record);
       editingIndex=null;reset();imageCanvas=null;
       // Fermer le compteur uniquement après la confirmation de l'écriture Firebase.
       // Ne pas dépendre d'une croix HTML : elle a été supprimée en 10.4.138.
-      goHome('Stack synchronisé : '+fmt(total)+' points ('+chips+' jetons).');
+      goHome('Stack synchronisé : '+fmt(total)+' points'+(quick?'.':' ('+chips+' jetons).'));
       if(typeof root.BPTStackScanner?.close==='function')root.BPTStackScanner.close();
       else{const modal=$('bptStackModal');if(modal){modal.hidden=true;modal.setAttribute('aria-hidden','true');}}
       // Même si le joueur est arrivé depuis un autre écran, revenir au Live.
@@ -400,13 +427,21 @@
     body.querySelectorAll('#bptStackSel,#bptStackAI,#bptStackAIProv,#bptStackThick,#bptStackAIPrx,#bptStackAIGem,#bptStackAIAnt').forEach(el=>el.remove());
     const home=document.createElement('div');home.id='bptStackHome';
     home.innerHTML='<p id="bptStackHomeMsg" class="bpt-stack-tip" aria-live="polite"></p>'+
-      '<button type="button" id="bptStackGoManual" class="bpt-home-btn"><strong>Comptage manuel</strong><small>Saisir les quantités par couleur</small></button>'+
+      '<button type="button" id="bptStackGoQuick" class="bpt-home-btn bpt-home-quick"><strong>⚡ Saisie rapide</strong><small>Tape ton total ou règle-le au curseur — quelques secondes</small></button>'+
+      '<button type="button" id="bptStackGoManual" class="bpt-home-btn"><strong>Comptage manuel</strong><small>Compter les jetons couleur par couleur</small></button>'+
       '<button type="button" id="bptStackGoAI" class="bpt-home-btn bpt-home-ai"><strong>Analyse par IA</strong><small>Ouvre l’appareil photo ou la galerie, puis analyse avec le service du club</small></button>'+
       '<div id="bptStackHist"></div>';
     body.insertBefore(home,body.firstChild);
     const toolbar=document.createElement('div');toolbar.id='bptStackWorkBar';toolbar.className='bpt-stack-actions';
     toolbar.innerHTML='<button type="button" id="bptStackBack">← Retour</button><button type="button" id="bptStackRetry">Nouvelle photo IA</button><button type="button" id="bptStackRetrySame" style="display:none">Réessayer cette photo</button>';
     body.insertBefore(toolbar,home.nextSibling);
+    const quickPanel=document.createElement('div');quickPanel.id='bptStackQuick';quickPanel.className='bpt-stack-quick';quickPanel.style.display='none';
+    quickPanel.innerHTML='<label for="bptStackQuickInput">Mon stack</label>'+
+      '<input id="bptStackQuickInput" type="text" inputmode="numeric" autocomplete="off" enterkeyhint="done" placeholder="0" aria-describedby="bptStackQuickHint"/>'+
+      '<input id="bptStackQuickRange" type="range" min="0" max="200000" step="100" value="0" aria-label="Régler le stack au curseur"/>'+
+      '<div class="bpt-stack-quick-scale" aria-hidden="true"><span>0</span><span id="bptStackQuickMax"></span></div>'+
+      '<p id="bptStackQuickHint" class="bpt-stack-quick-hint" aria-live="polite"></p>';
+    body.insertBefore(quickPanel,toolbar.nextSibling);
     const validateButton=document.createElement('button');validateButton.type='button';validateButton.id='bptStackValidate';
     validateButton.className='bpt-stack-validate';validateButton.textContent='Valider le stack';
     const actions=body.querySelector('.bpt-stack-actions:not(#bptStackWorkBar)');if(!actions)return;
@@ -414,6 +449,11 @@
     // 10.4.164 — bouton « ↺ Comme mon dernier relevé » retiré (demande utilisateur) : chaque saisie part de 0.
 
     $('bptStackGoManual').addEventListener('click',startManual);
+    $('bptStackGoQuick').addEventListener('click',startQuick);
+    $('bptStackQuickRange').addEventListener('input',e=>quickSet(e.target.value,'range'));
+    $('bptStackQuickInput').addEventListener('input',e=>quickSet(quickParse(e.target.value),'input'));
+    $('bptStackQuickInput').addEventListener('blur',e=>{const n=quickParse(e.target.value);e.target.value=n?fmt(n):'';});
+    $('bptStackQuickInput').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();validate();}});
     $('bptStackGoAI').addEventListener('click',selectPhoto);
     $('bptStackRetry').addEventListener('click',selectPhoto);
     $('bptStackRetrySame').addEventListener('click',()=>{if(lastPhotoFile&&!busy)processPhoto(lastPhotoFile);});

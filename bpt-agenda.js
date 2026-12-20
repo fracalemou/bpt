@@ -109,10 +109,16 @@
   // « Peut-être ». Tout joueur connecté peut pronostiquer, et voit les pronos des autres (avec les noms).
   // Fermés au lancement du Live de la partie (repris alors dans l'écran d'avant-partie) ou une fois la date passée.
   const PRONO_TYPES=[['winner','🏆 Vainqueur','Vainqueur',3],['firstEliminated','💥 1er éliminé','1er éliminé',2]];
+  // 10.4.190 — cotes affichées avant le vote (historique des joueurs « Présent » / « Peut-être ») ; points gagnés = cote,
+  // figée dans le prono au moment du vote.
+  function pronoOdds(e){const c=pronoCandidates(e);if(c.length<2)return null;
+    try{return window.BPTBetting?.buildOdds?.(c,appDb()?.history||[])||null;}catch(_e){return null;}}
+  const oddTxt=v=>v?(window.BPTBetting?.fmtOdd?.(v)||String(v)):'';
+  const PRONO_RULE='points gagnés = cote du joueur choisi';
   const pronoKey=n=>String(n||'').trim().replace(/[.#$\[\]\/]/g,'_');
   function pronoCandidates(e){const g=grouped(e);return [...g.present,...g.maybe].sort((a,b)=>a.localeCompare(b,'fr'));}
   function pronosOf(e){
-    return Object.entries(e?.pronos||{}).map(([k,v])=>({key:k,name:String(v?.name||k),winner:String(v?.winner||''),firstEliminated:String(v?.firstEliminated||''),at:Number(v?.at)||0}))
+    return Object.entries(e?.pronos||{}).map(([k,v])=>({key:k,name:String(v?.name||k),winner:String(v?.winner||''),firstEliminated:String(v?.firstEliminated||''),winnerOdds:Number(v?.winnerOdds)||0,firstEliminatedOdds:Number(v?.firstEliminatedOdds)||0,at:Number(v?.at)||0}))
       .filter(p=>p.winner||p.firstEliminated).sort((a,b)=>a.at-b.at);
   }
   function myProno(e){const n=norm(me());return n?pronosOf(e).find(p=>norm(p.name)===n)||null:null;}
@@ -130,7 +136,10 @@
     const n=me();if(!n){alert('Connectez-vous avec votre nom de joueur pour pronostiquer.');return false;}
     if(pronoLocked(e)){alert('Les pronos de cette partie sont fermés : la partie a commencé.');render();return false;}
     const cur=myProno(e),key=cur?.key||pronoKey(n);
-    const next={name:n,winner:cur?.winner||'',firstEliminated:cur?.firstEliminated||'',[type]:String(pick||''),at:Date.now()};
+    const odds=pronoOdds(e)||{};
+    const next={name:n,winner:cur?.winner||'',firstEliminated:cur?.firstEliminated||'',winnerOdds:cur?.winnerOdds||0,firstEliminatedOdds:cur?.firstEliminatedOdds||0,[type]:String(pick||''),at:Date.now()};
+    next[type+'Odds']=pick?Number(odds[type]?.[pick])||0:0; // cote figée au vote
+    for(const t of ['winnerOdds','firstEliminatedOdds'])if(!next[t])delete next[t];
     if(next.winner&&next.winner===next.firstEliminated){alert('Un même joueur ne peut pas être à la fois vainqueur et 1er éliminé.');render();return false;}
     e.pronos={...(e.pronos||{})};
     if(next.winner||next.firstEliminated)e.pronos[key]=next;else delete e.pronos[key];
@@ -142,19 +151,24 @@
     return true;
   }
   function pronosHtml(e){
-    const n=me(),locked=pronoLocked(e),cands=pronoCandidates(e),mine=myProno(e)||{},count=pronosOf(e).length;
+    const n=me(),locked=pronoLocked(e),cands=pronoCandidates(e),mine=myProno(e)||{},count=pronosOf(e).length,odds=pronoOdds(e)||{};
+    // 10.4.190 — cote affichée à côté de chaque joueur ; mon choix garde la cote figée au vote
+    const oddFor=(type,p)=>mine[type]===p&&mine[type+'Odds']?mine[type+'Odds']:odds[type]?.[p];
     const select=([type,label])=>{
       const opts=[...new Set([...cands,mine[type]].filter(Boolean))];
       return `<label class="bpt-ag-prono-pick"><span>${label}</span><select data-ag-prono="${type}"${locked||!n?' disabled':''}>
-        <option value="">— Choisir —</option>${opts.map(p=>`<option value="${esc(p)}"${mine[type]===p?' selected':''}>${esc(p)}${cands.includes(p)?'':' (absent)'}</option>`).join('')}</select></label>`;
+        <option value="">— Choisir —</option>${opts.map(p=>`<option value="${esc(p)}"${mine[type]===p?' selected':''}>${esc(p)}${cands.includes(p)?(oddFor(type,p)?' · cote '+oddTxt(oddFor(type,p)):''):' (absent)'}</option>`).join('')}</select></label>`;
     };
+    const oddsBoard=([type,label])=>{const o=odds[type]||{};const list=cands.filter(p=>o[p]).sort((a,b)=>o[a]-o[b]||a.localeCompare(b,'fr'));
+      return list.length?`<div class="bpt-ag-prono-col bpt-ag-prono-odds"><h5>Cotes · ${label}</h5><ul>${list.map(p=>`<li><b>${esc(p)}</b><span class="bpt-ag-prono-cote">${oddTxt(o[p])}</span></li>`).join('')}</ul></div>`:'';};
     const mineBlock=locked?'<p class="muted bpt-ag-prono-note">Pronos fermés : la partie a commencé.</p>'
       :!n?'<p class="muted bpt-ag-prono-note">Connectez-vous avec votre nom de joueur pour pronostiquer.</p>'
       :cands.length<2?'<p class="muted bpt-ag-prono-note">Les pronos s’ouvrent dès que 2 joueurs ont répondu « Présent » ou « Peut-être ».</p>'
       :`<div class="bpt-ag-prono-mine">${PRONO_TYPES.map(select).join('')}</div>`;
     const col=([type,label])=>{const t=pronoTally(e,type);
       return `<div class="bpt-ag-prono-col"><h5>${label}</h5>${t.length?`<ul>${t.map(x=>`<li><b>${esc(x.pick)}</b><span class="bpt-ag-prono-n">${x.voters.length}</span><small>${x.voters.map(esc).join(', ')}</small></li>`).join('')}</ul>`:'<p class="muted">Aucun vote</p>'}</div>`;};
-    return `<div class="bpt-ag-pronos"><div class="bpt-ag-pronos-head"><h4>🔮 Pronos${pronoNew()?' '+NEW_BADGE:''}</h4><small>${count} prono${count>1?'s':''} · bon vainqueur 3 pts · bon 1er éliminé 2 pts</small></div>
+    return `<div class="bpt-ag-pronos"><div class="bpt-ag-pronos-head"><h4>🔮 Pronos${pronoNew()?' '+NEW_BADGE:''}</h4><small>${count} prono${count>1?'s':''} · ${PRONO_RULE}</small></div>
+      ${cands.length>=2&&!locked?`<div class="bpt-ag-prono-tally bpt-ag-prono-oddsboard">${PRONO_TYPES.map(oddsBoard).join('')}</div><p class="bpt-ag-prono-oddsnote">Cote calculée d’après les victoires et les 1res sorties de chacun : plus le choix est osé, plus il rapporte. La cote est figée au moment de ton vote.</p>`:''}
       ${mineBlock}<div class="bpt-ag-prono-tally">${PRONO_TYPES.map(col).join('')}</div>
       ${count&&!locked?'<div class="bpt-ag-actions"><button type="button" class="bpt-ag-wa" data-ag-prono-wa><span class="bpt-ag-wa-ico" aria-hidden="true">💬</span>Lancer le débat sur WhatsApp</button></div>':''}</div>`;
   }
@@ -170,7 +184,7 @@
     const canVote=!!(e&&me()&&!pronoLocked(e)&&pronoCandidates(e).length>=2);
     return `<div class="bpt-ag-prono-news" role="note"><button type="button" class="bpt-ag-prono-news-x" data-ag-prono-news-close aria-label="Fermer">×</button>
       <div class="bpt-ag-prono-news-head">${NEW_BADGE}<b>🔮 Les pronos BPT</b></div>
-      <p>Avant chaque partie, pronostique le <b>vainqueur</b> et le <b>1er éliminé</b>. Sans argent : bon vainqueur <b>3 pts</b>, bon 1er éliminé <b>2 pts</b>, et un classement des pronostiqueurs avec le Devin de la saison.</p>
+      <p>Avant chaque partie, pronostique le <b>vainqueur</b> et le <b>1er éliminé</b>. Sans argent : chaque joueur a une <b>cote</b>, affichée avant le vote, et un prono réussi rapporte <b>autant de points que la cote</b>. Un classement des pronostiqueurs avec le Devin de la saison.</p>
       <p class="bpt-ag-prono-news-sub">Les votes de chacun sont visibles : à vous de chambrer avant la partie !</p>
       <div class="bpt-ag-prono-news-actions">${canVote?'<button type="button" class="btn bpt-ag-primary" data-ag-prono-open>🔮 Faire mon prono</button>':e?'':'<span class="muted">Dès qu’une partie est proposée, les pronos s’ouvrent.</span>'}<button type="button" class="bpt-ag-link" data-ag-prono-rank>🏆 Classement des pronostiqueurs</button></div></div>`;
   }
@@ -194,9 +208,10 @@
     const L=['♠ ♥  *PRONOS BPT*  ♦ ♣','',`★ *${longDate(e.date).replace(/^./,c=>c.toUpperCase())}*${where?' · '+where:''}`];
     for(const [type,,label] of PRONO_TYPES){
       const t=pronoTally(e,type);if(!t.length)continue;
-      L.push('',`*${label}*`);t.forEach(x=>L.push(`- ${x.pick} : ${x.voters.length} vote${x.voters.length>1?'s':''} (${x.voters.join(', ')})`));
+      const o=(pronoOdds(e)||{})[type]||{};
+      L.push('',`*${label}*`);t.forEach(x=>L.push(`- ${x.pick}${o[x.pick]?' (cote '+oddTxt(o[x.pick])+')':''} : ${x.voters.length} vote${x.voters.length>1?'s':''} (${x.voters.join(', ')})`));
     }
-    L.push('','_Qui a raison ? Bon vainqueur 3 pts, bon 1er éliminé 2 pts._','','➜ *Fais ton prono dans l’appli BPT* :',appUrl());
+    L.push('','_Qui a raison ? Un prono réussi rapporte autant de points que la cote._','','➜ *Fais ton prono dans l’appli BPT* :',appUrl());
     return L.join('\n');
   }
   function openWa(text){
