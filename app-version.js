@@ -1,6 +1,6 @@
 
 
-const BPT_APP_VERSION="10.4.194";
+const BPT_APP_VERSION="10.4.195";
 function updateBptSettingsVersion(){
   const el=document.getElementById("settingsVersionInfo");
   if(el)el.textContent=`Version BPT ${BPT_APP_VERSION}`;

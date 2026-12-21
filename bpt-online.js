@@ -9,6 +9,18 @@
   const IDENTITY_KEY="bpt_live3_identity_name";
   const MAX_AGE_MS=24*3600*1000;
   const MAX_PLAYERS=10;
+  /* 10.4.195 — Tournoi multi-table : au-delà de 10 inscrits, la partie se joue sur plusieurs tables de 10 au plus.
+     La table d'inscription devient la table 1 (racine, jamais fermée : c'est la table finale) ; les autres tables
+     ({id}-2, {id}-3…) portent tour:{root,no}. La racine porte tour:{root,no:1,tables:[…],n}. Chrono commun (même
+     lancement, mêmes niveaux, pauses calées sur le même horaire), classement global (ordre des éliminations),
+     lissage par le pilote de la table 1 : déplacement entre deux mains, fermeture de table, table finale. */
+  const MAX_REG=30,HOLD_MS=12000;
+  const tourOf=t=>t?.tour?.root?t.tour:null;
+  const isMulti=t=>!!tourOf(t);
+  const rootOf=t=>isMulti(t)?tables[t.tour.root]||null:t;
+  const tourIds=t=>{const r=rootOf(t);return isMulti(t)?(Array.isArray(r?.tour?.tables)?r.tour.tables:[t.tour.root]):[t?.id].filter(Boolean);};
+  const tourTables=t=>tourIds(t).map(id=>tables[id]).filter(Boolean);
+  const hostOf=t=>rootOf(t)?.host||t?.host;
   const $=id=>document.getElementById(id);
   const esc=s=>String(s??"").replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
   const fmt=n=>Number(n||0).toLocaleString("fr-FR");
@@ -136,11 +148,11 @@
       if(t.status!=="waiting")return false;
       t.seats=t.seats||{};
       if(seatsOf(t).some(x=>x.name===name))return false;
-      let i=0;while(i<MAX_PLAYERS&&t.seats[i]&&t.seats[i].name)i++;
-      if(i>=MAX_PLAYERS)return false;
+      let i=0;while(i<MAX_REG&&t.seats[i]&&t.seats[i].name)i++;
+      if(i>=MAX_REG)return false;
       t.seats[i]={name,stack:Number(t.startStack)||20000,joinedAt:srvNow()};
     });
-    if(!ok)alert("Table complète (10 joueurs) ou partie déjà commencée.");else setTimeout(()=>setWaiting(id),300);
+    if(!ok)alert(`Inscriptions complètes (${MAX_REG} joueurs) ou partie déjà commencée.`);else setTimeout(()=>setWaiting(id),300);
   }
   // Joueurs virtuels : l organisateur peut en ajouter avant le lancement. Ils jouent prudemment, pilotés par l appareil
   // pilote ; une partie avec des virtuels est toujours hors championnat. En test local, ils prennent des noms du club.
@@ -155,7 +167,7 @@
       if(t.status!=="waiting")return false;t.seats=t.seats||{};
       const taken=new Set(seatsOf(t).map(x=>x.name));let added=0;
       for(const name of pool){if(added>=count)break;if(taken.has(name))continue;
-        let i=0;while(i<MAX_PLAYERS&&t.seats[i]&&t.seats[i].name)i++;if(i>=MAX_PLAYERS)break;
+        let i=0;while(i<MAX_REG&&t.seats[i]&&t.seats[i].name)i++;if(i>=MAX_REG)break;
         t.seats[i]={name,stack:Number(t.startStack)||20000,joinedAt:srvNow(),bot:true};taken.add(name);added++;}
       if(!added)return false;
       t.countsForChampionship=false;
@@ -184,13 +196,43 @@
       if(t.status!=="waiting"||t.host!==me()||players.length<2)return false;
       if(hasBots(t))t.countsForChampionship=false;
       for(let i=players.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[players[i],players[j]]=[players[j],players[i]];}
-      t.seats={};players.forEach((p,i)=>{t.seats[i]={name:p.name,stack:Number(t.startStack)||20000,joinedAt:p.joinedAt||srvNow(),...(p.bot?{bot:true}:{})};});
+      const seat=p=>({name:p.name,stack:Number(t.startStack)||20000,joinedAt:p.joinedAt||srvNow(),...(p.bot?{bot:true}:{})});
       const st=structure(players.length,Number(t.targetHours)||2,Number(t.startStack)||20000);
-      t.levels=st.levels;t.levelSeconds=st.levelSeconds;t.maxSeats=players.length;
+      t.levels=st.levels;t.levelSeconds=st.levelSeconds;
       t.status="running";t.startedAt=srvNow();t.levelIndex=0;t.hand=null;
+      if(players.length>MAX_PLAYERS){
+        // Répartition équilibrée après tirage au sort : 14 joueurs → 7 + 7, 23 → 8 + 8 + 7.
+        const n=Math.ceil(players.length/MAX_PLAYERS),groups=Array.from({length:n},()=>[]);
+        players.forEach((p,k)=>groups[k%n].push(seat(p)));
+        const ids=groups.map((_,k)=>k?`${id}-${k+1}`:id);
+        t.adaptive=false; // durée des niveaux fixe : toutes les tables gardent la même structure
+        t.tour={root:id,no:1,n,tables:ids,players:players.length,seed:{}};
+        groups.slice(1).forEach((g,k)=>{t.tour.seed[ids[k+1]]=Object.fromEntries(g.map((x,i)=>[i,x]));});
+        t.seats=Object.fromEntries(groups[0].map((x,i)=>[i,x]));t.maxSeats=groups[0].length;
+      }else{t.seats={};players.forEach((p,i)=>{t.seats[i]=seat(p);});t.maxSeats=players.length;}
       dealHand(t);
     });
-    if(started)setRunning(id,true);
+    if(started){setRunning(id,true);ensureTables(id);}
+  }
+  // Tables 2, 3… créées d'après la racine (graines t.tour.seed), relancé par le pilote de la table 1 tant qu'il en manque.
+  let ensuring=false;
+  async function ensureTables(rootId){
+    if(ensuring)return;ensuring=true;
+    try{
+      const r=await db(),snap=await r.ref(`${ROOT}/${rootId}`).once("value"),root=snap.val();
+      const seed=root?.tour?.seed;if(!seed||root.status!=="running")return;
+      for(const [tid,seats] of Object.entries(seed)){
+        const no=root.tour.tables.indexOf(tid)+1;
+        const tb={id:tid,name:root.name,host:root.host,createdAt:root.createdAt,status:"running",countsForChampionship:!!root.countsForChampionship,
+          adaptive:false,maxSeats:Object.keys(seats).length,startStack:root.startStack,targetHours:root.targetHours,levelSeconds:root.levelSeconds,
+          levels:root.levels,levelIndex:root.levelIndex||0,startedAt:root.startedAt,breakMin:root.breakMin??null,tour:{root:rootId,no},seats,hand:null};
+        dealHand(tb);
+        await r.ref(`${ROOT}/${tid}`).transaction(x=>x?undefined:tb);
+        await r.ref(`${RUN_ROOT}/${tid}`).set({state:"running",at:srvNow(),players:Object.values(seats).filter(x=>!x.bot).map(x=>x.name).join("|")});
+        await tx(rootId,x=>{if(!x.tour?.seed?.[tid])return false;delete x.tour.seed[tid];});
+      }
+    }catch(e){plog(rootId,"erreur","création des tables : "+(e?.message||e));}
+    finally{ensuring=false;}
   }
   async function removeTable(id){
     if(!await (window.bptAsk||(m=>Promise.resolve(confirm(m))))("Supprimer cette table ?","Supprimer"))return;
@@ -259,13 +301,19 @@
   }
   function nextToAct(t,from){const list=handPlayers(t);let p=from;for(let k=0;k<list.length;k++){p=nextOf(list,p);if(canAct(t,p))return p;}return null;}
 
+  // Multi-table : la table 1 termine le tournoi quand plus aucune autre table n'a de joueur en jeu ni de transfert.
+  function lastStanding(t){
+    if(!isMulti(t))return true;
+    if(t.tour.root!==t.id)return false;
+    return tourTables(t).every(x=>x.id===t.id||x.status==="closed"||(!alive(x)&&!Object.keys(x.moving||{}).length));
+  }
   function finishTournament(t){
     const list=inPlay(t);if(t.status==="finished")return;
     t.status="finished";t.finishedAt=srvNow();t.winner=list.length?t.seats[list[0]].name:null;
   }
   function dealHand(t){
     const list=inPlay(t);
-    if(list.length<2){finishTournament(t);return;}
+    if(list.length<2){if(lastStanding(t))finishTournament(t);return;} // multi-table : la table attend un joueur transféré
     const prev=t.hand?t.hand.dealer:null;
     // Première main : bouton tiré au sort ; ensuite il passe au joueur suivant encore en jeu.
     const dealer=prev===null||prev===undefined?list[Math.floor(Math.random()*list.length)]:nextOf(list,prev);
@@ -421,9 +469,9 @@
     busted.forEach((i,k)=>{
       const pot=[...h.result].reverse().find(r=>(r.elig||[]).includes(i)&&r.winners.length)||h.result[0];
       const by=pot?.winners?.find(w=>stackOf(t,w)>0);
-      t.out[K(i)]={name:t.seats[i].name,place:still+1+k,hand:h.no,by:by!==undefined?t.seats[by].name:null,level:(Number(h.level)||0)+1,at:srvNow()};
+      t.out[K(i)]={name:t.seats[i].name,place:still+1+k,seq:k,hand:h.no,by:by!==undefined?t.seats[by].name:null,level:(Number(h.level)||0)+1,at:srvNow(),...(isMulti(t)?{table:t.tour.no}:{})};
     });
-    if(still<2)finishTournament(t);
+    if(still<2&&lastStanding(t))finishTournament(t);
     const w0=h.result[0]?.winners||[];
     h.last={i:w0[0],txt:w0.length?`${w0.map(i=>firstName(t,i)).join(" et ")} gagne${w0.length>1?"nt":""} ${fmt(h.result.reduce((a,r)=>a+r.amount,0))}${h.result[0]?.hand?` avec ${HAND_PHRASE[h.result[0].hand]||h.result[0].hand}`:""}`:""};
   }
@@ -563,8 +611,9 @@
   }
   /* Chrono (hôte) : ±1 min, pause/reprise, niveau précédent/suivant. On décale l'heure de départ, les durées restent intactes. */
   async function clockCmd(id,cmd){
-    await tx(id,t=>{
-      if(t.status!=="running"||t.host!==me())return false;
+    const ids=isMulti(tables[id])?tourTables(tables[id]).filter(x=>x.status==="running").map(x=>x.id):[id];
+    for(const tid of ids)await tx(tid,t=>{
+      if(t.status!=="running"||hostOf(t)!==me())return false;
       const now=srvNow(),L=levelAt(t),lv=t.levels||[],dur=k=>Math.max(60,Number(lv[k]?.durationSec)||Number(t.levelSeconds)||600);
       const shift=ms=>{t.startedAt=Number(t.startedAt)+ms;};
       if(cmd==="pause"){if(t.pausedAt)return false;t.pausedAt=now;}
@@ -595,43 +644,52 @@
       for(let i=0;i<ends.length-1;i++){const g=Math.abs(ends[i]-m*every);if(g<gap){gap=g;L=i+1;}}out.add(L);}
     return out;
   }
-  async function nextHand(id){return tx(id,t=>{if(t.status!=="running"||t.hand?.street!=="done"||t.pausedAt)return false;
+  // Début (ms) du niveau L d'après le chrono de la table.
+  function levelStartMs(t,L){const lv=t.levels||[];let s=Number(t.startedAt)||0;for(let k=0;k<L&&k<lv.length;k++)s+=Math.max(60,Number(lv[k].durationSec)||Number(t.levelSeconds)||600)*1000;return s;}
+  async function nextHand(id){return tx(id,t=>{if(t.status!=="running"||t.hand?.street!=="done"||t.pausedAt||t.closing)return false;
+    if(t.hold){if(srvNow()-Number(t.hold)<HOLD_MS)return false;t.hold=null;} // multi-table : un joueur va être déplacé de cette table
     const L=levelAt(t).index;
-    if(L>0&&breakLevels(t).has(L)&&!t.breaks?.["l"+L]){t.breaks={...(t.breaks||{}),["l"+L]:true};t.pausedAt=srvNow();t.breakUntil=srvNow()+BREAK_MS;return;}
+    if(L>0&&breakLevels(t).has(L)&&!t.breaks?.["l"+L]){t.breaks={...(t.breaks||{}),["l"+L]:true};t.pausedAt=srvNow();
+      // Multi-table : pause calée sur l'horaire du niveau, identique pour toutes les tables.
+      t.breakUntil=isMulti(t)?Math.max(srvNow()+30000,levelStartMs(t,L)+BREAK_MS):srvNow()+BREAK_MS;return;}
     dealHand(t);});}
   async function endBreak(id){return tx(id,t=>{if(!t.pausedAt||!t.breakUntil||srvNow()<Number(t.breakUntil))return false;
-    t.startedAt=Number(t.startedAt)+(srvNow()-Number(t.pausedAt));t.pausedAt=null;t.breakUntil=null;});}
+    // Multi-table : décalage fixe de la durée de pause, pour que toutes les tables gardent le même chrono.
+    t.startedAt=Number(t.startedAt)+(isMulti(t)?BREAK_MS:(srvNow()-Number(t.pausedAt)));t.pausedAt=null;t.breakUntil=null;});}
 
   /* Automatismes, exécutés par l'appareil de l'hôte uniquement : joueurs virtuels (test local), délai de décision
      dépassé, main suivante. Un seul déclenchement par situation. */
   // Une étape lancée et restée sans effet (réseau coupé, transaction refusée ou jamais revenue) est relancée après
   // AUTO_RETRY_MS : avant, la partie restait bloquée jusqu à ce que le pilote se déconnecte.
-  let autoKey="",autoAt=0,autoLabel="",autoOk=false,pilotOf="",hostGone={id:"",host:"",since:0};
+  // 10.4.195 : un état par table (multi-table : un appareil peut piloter plusieurs tables du tournoi).
+  const pilotStates=new Map();
+  const ps=id=>{let x=pilotStates.get(id);if(!x){x={autoKey:"",autoAt:0,autoLabel:"",autoOk:false,pilotOf:"",hostGone:{id:"",host:"",since:0},aliveBeat:{id:"",at:0}};pilotStates.set(id,x);}return x;};
+  let S=ps("");
   // Organisateur absent depuis HOST_GONE_MS (vu par le pilote, sans interruption) : l'organisation passe au pilote,
   // sans demande ni code, pour que le chrono, les pauses et les arrivées en cours de partie ne restent pas bloqués.
   const HOST_GONE_MS=120000;
   function adoptHost(t){
-    if(t.status!=="running"||t.host===me()||!mySeat(t)){hostGone.id="";return;}
-    if(seenRecently(t,t.host)){hostGone.id="";return;}
-    if(hostGone.id!==t.id||hostGone.host!==t.host){hostGone={id:t.id,host:t.host,since:srvNow()};return;}
-    if(srvNow()-hostGone.since<HOST_GONE_MS)return;
-    const old=t.host;hostGone.since=srvNow(); // un essai toutes les 2 min au plus
+    if(t.status!=="running"||t.host===me()||!mySeat(t)||(isMulti(t)&&t.tour.root!==t.id)){S.hostGone.id="";return;}
+    if(seenRecently(t,t.host)){S.hostGone.id="";return;}
+    if(S.hostGone.id!==t.id||S.hostGone.host!==t.host){S.hostGone={id:t.id,host:t.host,since:srvNow()};return;}
+    if(srvNow()-S.hostGone.since<HOST_GONE_MS)return;
+    const old=t.host;S.hostGone.since=srvNow(); // un essai toutes les 2 min au plus
     tx(t.id,x=>{if(x.status!=="running"||x.host!==old||seenRecently(x,old))return false;x.host=me();x.takeoverRequest=null;})
       .then(ok=>{if(ok)plog(t.id,"organisation",`devient organisateur (${String(old).split(" ")[0]} absent depuis plus de 2 min)`);}).catch(()=>{});
   }
   // Personne aux commandes : sans serveur, la partie ne peut pas avancer quand aucun joueur n'a l'appli ouverte, mais le
   // chrono, lui, continuait (blindes montées sans main jouée). Le pilote date la table (aliveAt) toutes les 10 s ; au
   // retour d'un joueur après plus de IDLE_MS sans pilote, le chrono (ou la pause en cours) est décalé de toute l'absence.
-  const IDLE_MS=45000;let aliveBeat={id:"",at:0};
+  const IDLE_MS=45000;
   function keepAlive(t){
     const now=srvNow(),gap=now-Number(t.aliveAt||0);
-    if(t.aliveAt&&gap>IDLE_MS){const key="idle:"+t.aliveAt;if(autoKey!==key)step(t,key,"reprise après absence",()=>tx(t.id,x=>{
+    if(t.aliveAt&&gap>IDLE_MS){const key="idle:"+t.aliveAt;if(S.autoKey!==key)step(t,key,"reprise après absence",()=>tx(t.id,x=>{
         const g=srvNow()-Number(x.aliveAt||0);if(x.status!=="running"||!x.aliveAt||g<=IDLE_MS)return false;
-        if(!x.pausedAt)x.startedAt=Number(x.startedAt)+g;else if(x.breakUntil)x.breakUntil=Number(x.breakUntil)+Math.min(g,Math.max(0,srvNow()-Number(x.pausedAt)));
+        if(isMulti(x)){}else if(!x.pausedAt)x.startedAt=Number(x.startedAt)+g;else if(x.breakUntil)x.breakUntil=Number(x.breakUntil)+Math.min(g,Math.max(0,srvNow()-Number(x.pausedAt)));
         if(x.hand&&x.hand.street!=="done")x.hand.actionAt=srvNow();
         x.aliveAt=srvNow();x.levelIndex=levelAt(x).index;
       }).then(ok=>{if(ok)plog(t.id,"veille",`chrono arrêté ${Math.round(gap/60000)||"<1"} min : aucun joueur connecté`);return ok;}),true);return false;}
-    if(aliveBeat.id!==t.id||now-aliveBeat.at>=10000){aliveBeat={id:t.id,at:now};db().then(d=>d.ref(`${ROOT}/${t.id}/aliveAt`).set(srvNow())).catch(()=>{});
+    if(S.aliveBeat.id!==t.id||now-S.aliveBeat.at>=10000){S.aliveBeat={id:t.id,at:now};db().then(d=>d.ref(`${ROOT}/${t.id}/aliveAt`).set(srvNow())).catch(()=>{});
       // 10.4.174 : indicateur « partie en cours » absent ou faux (12/11 : effacé en cours de partie → un joueur déconnecté
       // ne retrouvait plus la table et une autre partie a pu être créée) : le pilote le rétablit.
       const ix=lastIndex[t.id];if(indexReady&&(!ix||ix.state!=="running"||String(ix.players||"")!==livePlayers(t)||now-Number(ix.at||0)>6*3600*1000)){if(!ix)plog(t.id,"index","indicateur « partie en cours » absent : rétabli");setRunning(t.id,true);}}
@@ -640,30 +698,36 @@
   const AUTO_RETRY_MS=6000;
   // Lance une étape une seule fois par situation ; refus ou erreur : journalisée et relançable.
   function step(t,key,label,fn,quiet){
-    autoKey=key;autoAt=srvNow();autoLabel=label;autoOk=false;
-    Promise.resolve().then(fn).then(ok=>{if(ok!==false&&autoKey===key)autoOk=true;if(ok===false){if(autoKey===key)autoKey="";if(!quiet)plog(t.id,"refus",label+" : refusée par la base");}})
-      .catch(e=>{if(autoKey===key)autoKey="";plog(t.id,"erreur",label+" : "+(e?.message||e)+" @ "+String(e?.stack||"").split("\n").slice(1,3).map(x=>x.trim().replace(/^at /,"").replace(/https?:\/\/[^)]*\//,"")).join(" < "));});
+    const S=ps(t.id);
+    S.autoKey=key;S.autoAt=srvNow();S.autoLabel=label;S.autoOk=false;
+    Promise.resolve().then(fn).then(ok=>{if(ok!==false&&S.autoKey===key)S.autoOk=true;if(ok===false){if(S.autoKey===key)S.autoKey="";if(!quiet)plog(t.id,"refus",label+" : refusée par la base");}})
+      .catch(e=>{if(S.autoKey===key)S.autoKey="";plog(t.id,"erreur",label+" : "+(e?.message||e)+" @ "+String(e?.stack||"").split("\n").slice(1,3).map(x=>x.trim().replace(/^at /,"").replace(/https?:\/\/[^)]*\//,"")).join(" < "));});
   }
   function autopilot(){
-    const t=openId&&tables[openId];if(!t||t.status==="waiting")return;
-    if(!following()||pilotName(t)!==me()){if(pilotOf===t.id)pilotOf="";hostGone.id="";return;} // table non suivie : données figées, on laisse piloter un autre joueur
-    if(pilotOf!==t.id){pilotOf=t.id;if(t.status==="running")plog(t.id,"pilote",me()===t.host?"l'hôte pilote la table":`prend le relais (hôte ${String(t.host).split(" ")[0]} absent)`);}
+    const t0=openId&&tables[openId];if(!t0||t0.status==="waiting")return;
+    for(const t of isMulti(t0)?tourTables(t0):[t0]){S=ps(t.id);autopilotTable(t);}
+  }
+  function autopilotTable(t){
+    if(t.status==="waiting"||t.status==="closed")return;
+    if(!following()||pilotName(t)!==me()){if(S.pilotOf===t.id)S.pilotOf="";S.hostGone.id="";return;} // table non suivie : données figées, on laisse piloter un autre joueur
+    if(S.pilotOf!==t.id){S.pilotOf=t.id;if(t.status==="running")plog(t.id,"pilote",me()===t.host?"l'hôte pilote la table":`prend le relais (hôte ${String(t.host).split(" ")[0]} absent)`);}
     adoptHost(t);
-    if(autoKey&&srvNow()-autoAt>AUTO_RETRY_MS){if(!autoOk)plog(t.id,"relance",autoLabel+" : sans effet après "+Math.round((srvNow()-autoAt)/1000)+" s, relancée");autoKey="";}
+    if(S.autoKey&&srvNow()-S.autoAt>AUTO_RETRY_MS){if(!S.autoOk)plog(t.id,"relance",S.autoLabel+" : sans effet après "+Math.round((srvNow()-S.autoAt)/1000)+" s, relancée");S.autoKey="";}
     if(t.status==="finished"&&!t.runningCleared){t.runningCleared=true;setRunning(t.id,false);}
     if(t.hand?.street==="done")logHand(t);
     if(t.status==="finished"){if(!t.publishedToHistory&&!t.publishing&&!t.publishError)publishResult(t.id);return;}
     if(t.status!=="running")return;
     if(!keepAlive(t))return;
-    if(t.pausedAt){const bk="brk:"+t.breakUntil;if(t.breakUntil&&srvNow()>=Number(t.breakUntil)&&autoKey!==bk)step(t,bk,"fin de pause",()=>endBreak(t.id));return;}
+    if(isMulti(t)&&t.tour.root===t.id){if(t.tour.seed&&Object.keys(t.tour.seed).length)ensureTables(t.id);balanceTour(t);}
+    if(t.pausedAt){const bk="brk:"+t.breakUntil;if(t.breakUntil&&srvNow()>=Number(t.breakUntil)&&S.autoKey!==bk)step(t,bk,"fin de pause",()=>endBreak(t.id));return;}
     const h=t.hand;if(!h)return;
     const now=srvNow();
     if(h.street==="done"){
-      const key=`next:${h.no}`;if(autoKey!==key&&now-Number(h.at||0)>=nextHandMs(h))step(t,key,`main suivante après la main ${h.no}`,()=>nextHand(t.id));return;
+      const key=`next:${h.no}:${inPlay(t).length}`;if(S.autoKey!==key&&now-Number(h.at||0)>=nextHandMs(h))step(t,key,`main suivante après la main ${h.no}`,()=>nextHand(t.id),!!(t.hold||t.closing||isMulti(t)&&inPlay(t).length<2));return;
     }
-    if(h.runout){const key=`run:${h.no}:${h.street}`;if(autoKey!==key&&now-Number(h.runoutAt||0)>=RUNOUT_MS)step(t,key,`tapis main ${h.no} (${h.street})`,()=>tx(t.id,x=>x.hand?.no===h.no&&x.hand?.street===h.street?runoutStep(x):false),true);return;}
+    if(h.runout){const key=`run:${h.no}:${h.street}`;if(S.autoKey!==key&&now-Number(h.runoutAt||0)>=RUNOUT_MS)step(t,key,`tapis main ${h.no} (${h.street})`,()=>tx(t.id,x=>x.hand?.no===h.no&&x.hand?.street===h.street?runoutStep(x):false),true);return;}
     const i=h.toAct;if(i===null||i===undefined)return;
-    const seat=t.seats[i];const key=`${h.no}:${h.street}:${i}:${h.actionAt}`;if(autoKey===key)return;
+    const seat=t.seats[i];const key=`${h.no}:${h.street}:${i}:${h.actionAt}`;if(S.autoKey===key)return;
     const exp={no:h.no,i,actionAt:h.actionAt};
     // Joueur virtuel : si sa décision est refusée par les règles, il suit, sinon checke, sinon se couche.
     if(seat?.bot&&now-Number(h.actionAt||0)>=900){const d=botDecision(t,i);
@@ -671,6 +735,87 @@
     if(seat?.away&&now-Number(h.actionAt||0)>=600){step(t,key,`jeu automatique de ${firstName(t,i)} (absent)`,()=>act(t.id,"away",0,false,exp),true);return;}
     if(seat&&!seat.bot&&t.seen&&!seenRecently(t,seat.name)&&now-Number(h.actionAt||0)>=600){step(t,key,`jeu automatique de ${firstName(t,i)} (déconnecté)`,()=>act(t.id,"offline",0,false,exp),true);return;}
     if(now-Number(h.actionAt||0)>=TURN_MS)step(t,key,`délai dépassé pour ${firstName(t,i)}`,()=>act(t.id,"timeout",0,false,exp),true);
+  }
+  /* Lissage multi-table (pilote de la table 1). Une opération à la fois :
+     1. transfert en cours (ticket moving dans la table de départ) : le joueur est assis à sa nouvelle table, puis le ticket est clos ;
+     2. fermeture : si les joueurs restants tiennent sur une table de moins, la table la moins remplie (jamais la table 1)
+        se ferme : plus de nouvelle main, ses joueurs partent un par un ;
+     3. équilibre : écart de 2 joueurs ou plus → le joueur qui serait grosse blinde à la main suivante part vers la table
+        la moins remplie. Un joueur ne part qu'entre deux mains : la table est retenue (hold) jusqu'au départ. */
+  let balBusy=false,balAt=0;
+  // Joueurs encore en lice : jetons devant eux, ou à tapis dans la main en cours (pas encore éliminés).
+  const alive=t=>seatsOf(t).filter(s=>Number(s.stack)>0||(t.hand&&t.hand.street!=="done"&&t.hand.allin?.[K(s.i)])).length;
+  function balanceTour(root){
+    if(balBusy||srvNow()-balAt<1500)return;
+    // Toutes les tables doivent exister (création en cours au lancement : 2 tables sur 3 visibles → fermeture à tort).
+    if(Object.keys(root.tour?.seed||{}).length||tourIds(root).some(id=>!tables[id]))return;
+    const all=tourTables(root).filter(x=>x.status==="running");
+    const incoming=id=>all.reduce((a,x)=>a+Object.values(x.moving||{}).filter(m=>m&&m.to===id).length,0);
+    const count=x=>alive(x)+incoming(x.id);
+    let job=null;
+    for(const x of all){const e=Object.entries(x.moving||{})[0];if(e){job=()=>deliver(x.id,e[0],e[1]);break;}}
+    if(!job){
+      const open=all.filter(x=>!x.closing||x.id===root.id);
+      const closing=all.find(x=>x.closing&&x.id!==root.id);
+      const total=all.reduce((a,x)=>a+alive(x),0);
+      let src=null,dst=null,close=false;
+      const pickDst=(not)=>open.filter(x=>x.id!==not.id&&count(x)<MAX_PLAYERS).sort((a,b)=>count(a)-count(b)||a.tour.no-b.tour.no)[0];
+      if(closing){if(alive(closing)){src=closing;dst=pickDst(closing);close=true;}else job=()=>closeTable(closing.id);}
+      else if(open.length>1&&total<=MAX_PLAYERS*(open.length-1)){
+        src=open.filter(x=>x.id!==root.id).sort((a,b)=>count(a)-count(b)||b.tour.no-a.tour.no)[0];dst=src&&pickDst(src);close=true;
+      }else if(open.length>1){
+        const by=[...open].sort((a,b)=>count(b)-count(a)||b.tour.no-a.tour.no),hi=by[0],lo=by[by.length-1];
+        if(count(hi)-count(lo)>=2){src=hi;dst=lo;}
+      }
+      if(src&&dst&&!job)job=()=>moveOne(src.id,dst.id,close);
+    }
+    if(!job)return;
+    balBusy=true;balAt=srvNow();
+    Promise.resolve().then(job).catch(e=>plog(root.id,"erreur","lissage : "+(e?.message||e))).finally(()=>{balBusy=false;balAt=srvNow();});
+  }
+  // Joueur qui serait grosse blinde à la main suivante (règle TDA) ; table qui ferme : le premier venu.
+  function moverOf(t,close){
+    const list=inPlay(t);if(!list.length)return null;if(close)return list[0];
+    const h=t.hand,d=h?nextOf(list,h.dealer):list[0];if(list.length===2)return nextOf(list,d);
+    return nextOf(list,nextOf(list,d));
+  }
+  const handIdle=t=>!t.hand||t.hand.street==="done"; // h.runout reste posé après une main jouée à tapis
+  async function moveOne(srcId,dstId,close){
+    const src=tables[srcId];if(!src)return false;
+    // Main en cours : la table est retenue, le départ se fera à la fin de la main (avant la suivante).
+    if(!handIdle(src)){if(!src.hold&&!close)await tx(srcId,x=>{if(x.hold&&srvNow()-Number(x.hold)<HOLD_MS)return false;x.hold=srvNow();});
+      if(close&&!src.closing)await tx(srcId,x=>{x.closing=true;});return false;}
+    let moved=null;
+    const ok=await tx(srcId,x=>{
+      if(x.status!=="running"||!handIdle(x))return false;
+      const i=moverOf(x,close);if(i===null||i===undefined)return false;
+      const s=x.seats[i],nk=seenKey(s.name);
+      x.moving={...(x.moving||{}),[nk]:{to:dstId,at:srvNow(),seat:{name:s.name,stack:Number(s.stack)||0,...(s.bot?{bot:true}:{})}}};
+      delete x.seats[i];x.hold=null;if(close)x.closing=true;moved=s.name;
+    });
+    if(ok&&moved){const d=tables[dstId];plog(rootOf(src)?.id||srcId,"lissage",`${moved} : table ${src.tour.no} → table ${d?.tour?.no||"?"}${close?" (fermeture)":""}`);}
+    return ok;
+  }
+  // Assied le joueur à sa nouvelle table (une seule fois, même si l'étape est relancée), puis clôt le ticket.
+  async function deliver(srcId,nk,mv){
+    const name=mv?.seat?.name;if(!name)return tx(srcId,x=>{if(!x.moving?.[nk])return false;delete x.moving[nk];});
+    const seated=await tx(mv.to,x=>{
+      if(x.status!=="running")return false;x.seats=x.seats||{};
+      if(seatsOf(x).some(s=>s.name===name))return;
+      let i=0;while(i<MAX_PLAYERS&&x.seats[i]&&x.seats[i].name)i++;
+      if(i>=MAX_PLAYERS){i=seatsOf(x).find(s=>Number(s.stack)<=0&&x.out?.[K(s.i)]&&!(x.hand&&x.hand.street!=="done"&&x.hand.hole?.[s.i]))?.i;if(i===undefined)return false;}
+      // Place d'un éliminé reprise : son élimination est gardée sous une autre clé (classement).
+      if(x.out?.[K(i)]){x.out["m"+i+"_"+srvNow()]=x.out[K(i)];delete x.out[K(i)];}
+      x.seats[i]={name,stack:Number(mv.seat.stack)||0,joinedAt:srvNow(),movedAt:srvNow(),...(mv.seat.bot?{bot:true}:{})};
+    });
+    if(!seated){const d=tables[mv.to];if(d&&d.status!=="running"){ // table d'arrivée fermée entre-temps : on vise la table 1
+        const r=rootOf(d);await tx(srcId,x=>{if(!x.moving?.[nk])return false;x.moving[nk].to=r.id;});}return false;}
+    return tx(srcId,x=>{if(!x.moving?.[nk])return false;delete x.moving[nk];if(x.closing&&!inPlay(x).length&&!Object.keys(x.moving).length){x.status="closed";x.closedAt=srvNow();}});
+  }
+  async function closeTable(id){
+    const ok=await tx(id,x=>{if(x.status!=="running"||inPlay(x).length||Object.keys(x.moving||{}).length)return false;x.status="closed";x.closedAt=srvNow();});
+    if(ok){setRunning(id,false);plog(rootOf(tables[id])?.id||id,"lissage",`table ${tables[id]?.tour?.no||"?"} fermée`);}
+    return ok;
   }
   // Vigie (tous les appareils qui suivent la table) : une étape attendue depuis plus de 12 s est notée au journal,
   // avec le pilote attendu et l'âge de sa présence.
@@ -681,13 +826,14 @@
   // sont des transactions gardées : si les deux appareils agissent, la seconde action est refusée.
   const RELAY_LATE_MS=20000,RELAY_MS=120000;let relay={id:"",until:0};
   function watchdog(){
-    const t=openId&&tables[openId];if(!t||t.status!=="running"||t.pausedAt||!following())return;
+    const t=openId&&tables[openId];if(!t||t.status!=="running"||!following())return;
+    if(t.pausedAt||t.hold||t.closing){watchKey="";return;} // pause, déplacement en cours : rien n'est en retard
     const h=t.hand;if(!h)return;const now=srvNow();
     const late=h.street==="done"?now-Number(h.at||0)-nextHandMs(h):h.runout?now-Number(h.runoutAt||0)-RUNOUT_MS:h.toAct!==null&&h.toAct!==undefined?now-Number(h.actionAt||0)-TURN_MS:0;
     const key=`${h.no}:${h.street}:${h.actionAt}:${h.runoutAt||0}`;if(key!==watchKey){watchKey=key;watchSince=now;} // situation inchangée depuis 8 s sous mes yeux
     if(late>=RELAY_LATE_MS&&now-watchSince>=8000&&pilotName(t)!==me()&&mySeat(t)){
       const p0=pilotName(t),next=seatsOf(t).filter(s=>!s.bot&&s.name!==p0&&seenRecently(t,s.name)).sort((a,b)=>a.i-b.i)[0];
-      if(next?.name===me()&&!(relay.id===t.id&&now<relay.until)){relay={id:t.id,until:now+RELAY_MS};autoKey="";
+      if(next?.name===me()&&!(relay.id===t.id&&now<relay.until)){relay={id:t.id,until:now+RELAY_MS};ps(t.id).autoKey="";
         plog(t.id,"relais",`main ${h.no} (${h.street}) bloquée depuis ${Math.round(late/1000)} s : relais du pilote ${String(p0).split(" ")[0]}`);}
     }
     if(late<12000||now-watchSince<8000||stuckKey===key)return;stuckKey=key;
@@ -760,9 +906,11 @@
   // Pilote des automatismes : l'hôte s'il est présent, sinon le premier joueur présent (ordre des places).
   function pilotName(t){
     if(relay.id===t.id&&srvNow()<relay.until&&mySeat(t))return me();
-    if(!t.seen||seenRecently(t,t.host))return t.host;
+    const host=hostOf(t);
+    if(!isMulti(t)&&(!t.seen||seenRecently(t,host)))return host;
+    if(isMulti(t)&&seenRecently(t,host))return host;
     const c=seatsOf(t).filter(s=>!s.bot).sort((a,b)=>a.i-b.i).find(s=>seenRecently(t,s.name));
-    return c?c.name:t.host;
+    return c?c.name:host; // multi-table : table sans joueur présent → pilotée par l'hôte du tournoi
   }
   let lastBeat=0,beatId=null;
   const following=()=>listening&&!document.hidden;
@@ -780,6 +928,14 @@
   document.addEventListener("visibilitychange",()=>{try{heartbeat();}catch(_e){}});
   window.addEventListener("pagehide",()=>{if(beatId)releasePresence();});
   function finalRanking(t){
+    if(isMulti(t)){
+      // Multi-table : ordre des éliminations sur toutes les tables (la plus tardive = meilleure place) ;
+      // même main sur une table : le plus gros tapis de départ devant (ordre seq).
+      const all=tourTables(t).flatMap(x=>Object.values(x.out||{}).filter(Boolean));
+      all.sort((a,b)=>(Number(b.at)||0)-(Number(a.at)||0)||(Number(a.seq)||0)-(Number(b.seq)||0));
+      const w=rootOf(t)?.winner||t.winner;
+      return [...(w?[{name:w,place:1,by:"",hand:null}]:[]),...all.map((o,k)=>({...o,place:k+2}))];
+    }
     const out=Object.values(t.out||{}).filter(Boolean);
     return [...(t.winner?[{name:t.winner,place:1,by:"",hand:null}]:[]),...out].sort((a,b)=>a.place-b.place);
   }
@@ -1168,9 +1324,10 @@
 
   /* ---------- Affichage ---------- */
   function lobbyHtml(){
-    const list=Object.values(tables).filter(t=>t&&t.status!=="finished"&&srvNow()-Number(t.createdAt||0)<MAX_AGE_MS).sort((a,b)=>b.createdAt-a.createdAt);
-    const rows=list.length?list.map(t=>{const n=seatsOf(t).length;const mine=mySeat(t)?" · <b>vous y êtes</b>":"";
-      return `<button type="button" class="bpt-ol-row" data-ol-open="${esc(t.id)}"><span><strong>${esc(t.name)}</strong><small>${n} joueur${n>1?"s":""} · ${t.status==="running"?"en cours":"en attente"}${mine}${t.countsForChampionship?" · compte au championnat":""}</small></span><em>›</em></button>`;}).join("")
+    const list=openTables();
+    const rows=list.length?list.map(t=>{const multi=isMulti(t),tt=multi?tourTables(t).filter(x=>x.status==="running"):[t];
+      const n=multi?tt.reduce((a,x)=>a+inPlay(x).length,0):seatsOf(t).length;const mine=tt.some(x=>mySeat(x))?" · <b>vous y êtes</b>":"";
+      return `<button type="button" class="bpt-ol-row" data-ol-open="${esc(t.id)}"><span><strong>${esc(t.name)}</strong><small>${n} joueur${n>1?"s":""}${multi?` · ${tt.length} tables`:""} · ${t.status==="running"?"en cours":"en attente"}${mine}${t.countsForChampionship?" · compte au championnat":""}</small></span><em>›</em></button>`;}).join("")
       :`<p class="bpt-ol-empty">Aucune table ouverte pour l'instant.</p>`;
     return `<div class="bpt-ol-card"><h2>Tables en ligne</h2>${rows}</div>
     <div class="bpt-ol-card"><p class="bpt-ol-hint">Pour créer une partie en ligne : Live › étape 1 › « En ligne ».</p><button type="button" class="bpt-ol-primary" data-ol-live>Aller au Live</button></div>`;
@@ -1180,6 +1337,12 @@
   // les touches des 0,7 premières secondes sont ignorées (la barre « Check / Couché » vient d'être remplacée par « Se coucher »
   // au même endroit) ; se coucher alors que le check est gratuit demande une seconde touche.
   const DOCK_GUARD_MS=700;let dockAt=0,foldArm="",foldArmTimer=0;
+  // Multi-table : une pastille par table ouverte (n° et joueurs en jeu), celle affichée en surbrillance ; touche = voir la table.
+  function tourStripHtml(t){
+    const tt=tourTables(t).filter(x=>x.status==="running"),left=tt.reduce((a,x)=>a+inPlay(x).length,0),total=Number(rootOf(t)?.tour?.players)||0;
+    if(t.status==="finished")return "";
+    return `<div class="bpt-ol-note bpt-ol-tour">🏁 ${tt.length>1?"":`Table finale · `}${left}${total?` / ${total}`:""} en jeu${tt.length>1?" "+tt.map(x=>`<button type="button" class="bpt-ol-tour-t${x.id===t.id?" is-on":""}" data-ol-open="${esc(x.id)}">T${x.tour.no} · ${inPlay(x).length}</button>`).join(" "):""}</div>`;
+  }
   function tableHtml(t){
     const seats=seatsOf(t),mine=mySeat(t),isHost=t.host===me(),running=t.status==="running";
     // Spectateur : partie lancée (ou terminée) sans y être assis → aucune action, seulement quitter.
@@ -1243,12 +1406,12 @@
     const actions=[];
     if(t.status==="waiting"){
       if(mine)actions.push(`<button type="button" data-ol-leave>Me retirer</button>`);
-      else if(seats.length<MAX_PLAYERS)actions.push(`<button type="button" class="bpt-ol-primary" data-ol-join>Rejoindre la table</button>`);
+      else if(seats.length<MAX_REG)actions.push(`<button type="button" class="bpt-ol-primary" data-ol-join>Rejoindre la table</button>`);
       actions.push(`<button type="button" data-ol-hide>Quitter</button>`);
-      if(seats.length<MAX_PLAYERS)actions.push(`<button type="button" class="bpt-ol-wa" data-ol-invite>💬 Inviter sur WhatsApp</button>`);
-      if(isHost&&seats.length<MAX_PLAYERS)actions.push(`<button type="button" data-ol-bots>${isLocalTest()?"+ 3 virtuels (test)":"🤖 + Virtuel"}</button>`);
+      if(seats.length<MAX_REG)actions.push(`<button type="button" class="bpt-ol-wa" data-ol-invite>💬 Inviter sur WhatsApp</button>`);
+      if(isHost&&seats.length<MAX_REG)actions.push(`<button type="button" data-ol-bots>${isLocalTest()?"+ 3 virtuels (test)":"🤖 + Virtuel"}</button>`);
       if(isHost&&seats.some(s=>s.bot))actions.push(`<button type="button" data-ol-bot-del>🤖 − Virtuel</button>`);
-      if(isHost)actions.push(`<button type="button" class="bpt-ol-primary" data-ol-start${seats.length<2?" disabled":""}>Lancer · ${seats.length} joueur${seats.length>1?"s":""}</button>`);
+      if(isHost)actions.push(`<button type="button" class="bpt-ol-primary" data-ol-start${seats.length<2?" disabled":""}>Lancer · ${seats.length} joueur${seats.length>1?"s":""}${seats.length>MAX_PLAYERS?` · ${Math.ceil(seats.length/MAX_PLAYERS)} tables`:""}</button>`);
     }
     if(isHost&&done&&running)actions.push(`<button type="button" class="bpt-ol-primary" data-ol-next>Main suivante →</button>`);
     // Gagnant sans abattage (tous les autres couchés) : il peut montrer ses cartes s il le souhaite.
@@ -1332,7 +1495,7 @@
           <label>Pause<select data-ol-setup="breakMin">${[[0,"Aucune"],[30,"Toutes les 30 min"],[60,"Toutes les heures"]].map(([v,l])=>`<option value="${v}"${breakMin(t)===v?" selected":""}>${l}</option>`).join("")}</select></label>
           <label>Structure<select data-ol-setup="adaptive"><option value="1"${t.adaptive?" selected":""}>Adaptatif</option><option value="0"${t.adaptive?"":" selected"}>Classique</option></select></label>
         </div>`:"";
-      waitInfo=`<div class="bpt-ol-waitinfo">${edit}<b>Niveaux de ${Math.round(preview.levelSeconds/60)} min</b><span>${seats.length} joueur${seats.length>1?"s":""} · ${fmt(t.startStack)} jetons · durée visée ${dur}</span><span>Fin prévue vers le niveau ${endIdx+1} (blinds ${fmt(end.sb)} / ${fmt(end.bb)})${t.adaptive?" · ajustée en cours de partie":""}</span></div>`;}
+      waitInfo=`<div class="bpt-ol-waitinfo">${edit}<b>Niveaux de ${Math.round(preview.levelSeconds/60)} min</b><span>${seats.length} joueur${seats.length>1?"s":""} · ${fmt(t.startStack)} jetons · durée visée ${dur}</span><span>Fin prévue vers le niveau ${endIdx+1} (blinds ${fmt(end.sb)} / ${fmt(end.bb)})${seats.length>MAX_PLAYERS?"":t.adaptive?" · ajustée en cours de partie":""}</span>${seats.length>MAX_PLAYERS?`<span>🏁 Tournoi sur ${Math.ceil(seats.length/MAX_PLAYERS)} tables · structure fixe, même chrono pour toutes les tables · tables rééquilibrées au fil des éliminations</span>`:""}</div>`;}
     // Tableau : les cartes qui viennent d arriver (flop : 3, turn / river : 1) apparaissent une par une.
     const newFrom=h&&!done?({flop:0,turn:3,river:4})[h.street]:undefined,boardT0=newFrom===undefined?0:Date.now()-(srvNow()-(h.runout?Number(h.runoutAt||0):Number(h.dealEnd||0)-((h.street==="flop"?3:1)*DEAL_STEP+300)));
     const boardCard=k=>{const html=cardHtml(board[k]);if(newFrom===undefined||k<newFrom||!board[k]||!boardT0)return html;const d=(k-newFrom)*DEAL_STEP-(Date.now()-boardT0);return d>-400?html.replace("<span ",`<span style="animation-delay:${Math.round(d)}ms" `).replace("class=\"bpt-card","class=\"bpt-card is-dealt"):html;};
@@ -1340,10 +1503,11 @@
     const center=h?`<div class="bpt-ol-pot">${potLine}</div><div class="bpt-ol-board">${[0,1,2,3,4].map(boardCard).join("")}</div>`
       :waitInfo; // blindes affichées seulement dans le bandeau en haut à droite
     const centerSub=t.status==="finished"?`🏆 ${esc(t.winner||"")} remporte le tournoi`
-      :t.status==="waiting"?`En attente des joueurs · ${seats.length} inscrit${seats.length>1?"s":""}`
+      :t.status==="waiting"?`En attente des joueurs · ${seats.length} inscrit${seats.length>1?"s":""}${seats.length>MAX_PLAYERS?` · ${Math.ceil(seats.length/MAX_PLAYERS)} tables`:""}`
       :"";
     const awayNote=mine&&running&&t.seats?.[mine.i]?.away?`<div class="bpt-ol-req is-away"><span><b>Vous êtes absent</b> · vos mains sont jouées automatiquement (check ou couché), les blindes continuent</span><button type="button" class="is-ok" data-ol-back-in>Revenir</button></div>`:"";
-    const specNote=awayNote+(spectator?`<div class="bpt-ol-note is-spectator">👁 Mode spectateur · vous ne jouez pas cette partie${t.joinRefused?.name===me()?" · demande refusée":""}</div>`:"")+requestsHtml(t,isHost,mine);
+    const tourNote=isMulti(t)&&t.status!=="waiting"?tourStripHtml(t):"";
+    const specNote=tourNote+awayNote+(spectator?`<div class="bpt-ol-note is-spectator">👁 Mode spectateur · vous ne jouez pas cette partie${t.joinRefused?.name===me()?" · demande refusée":""}</div>`:"")+requestsHtml(t,isHost,mine);
     const last=t.pausedAt&&t.breakUntil?`<div class="bpt-ol-note is-break">☕ Pause · reprise dans <span data-ol-break-left>${clock((Number(t.breakUntil)-srvNow())/1000)}</span></div>`:h&&!infoBar&&h?.last?.txt?`<div class="bpt-ol-note">${esc(h.last.txt)}${done&&running?` · main suivante dans <span data-ol-next-in>${Math.max(1,Math.ceil((nextHandMs(h)-(srvNow()-Number(h.at||0)))/1000))}</span> s`:""}</div>`:"";
     // Tapis moyen des joueurs encore en jeu (jetons misés dans la main en cours compris), en grosses blindes du niveau.
     const alive=seatsOf(t).filter(s=>!t.out?.[K(s.i)]),chips=alive.reduce((a,s)=>a+(Number(s.stack)||0),0)+(h&&!done?Object.values(h.contrib||{}).reduce((a,x)=>a+(Number(x)||0),0):0);
@@ -1450,6 +1614,20 @@
     const bar=document.querySelector("#bptOnlineBody [data-ol-turn]");if(bar&&t.hand){const left=Math.max(0,Math.min(TURN_MS,TURN_MS-(srvNow()-Number(t.hand.actionAt||0))));bar.style.setProperty("--p",(100*left/TURN_MS).toFixed(0));const b=bar.querySelector("b");if(b)b.textContent=Math.ceil(left/1000);}
   },1000);
   setInterval(()=>{try{heartbeat();autopilot();watchdog();myTurnTick();}catch(e){console.warn("BPT en ligne :",e);}},400);
+  // Multi-table : si je joue à une autre table du tournoi (déplacé), ou si la table affichée est fermée, la vue suit.
+  let followedSeat="";
+  function followTour(t){
+    const mine=tourTables(t).find(x=>x.status==="running"&&mySeat(x)&&Number(mySeat(x).stack)>0);
+    const sig=mine?mine.id+":"+mySeat(mine).i:"";
+    if(mine&&mine.id!==openId&&(sig!==followedSeat||mySeat(t)||t.status==="closed")){
+      const from=followedSeat&&tables[followedSeat.split(":")[0]]?.tour?.no;followedSeat=sig;openId=mine.id;
+      if(from&&typeof window.showBptToast==="function")window.showBptToast(`🔀 Vous changez de table : table ${mine.tour.no}`);else if(from&&typeof showBptToast==="function")showBptToast(`🔀 Vous changez de table : table ${mine.tour.no}`);
+      return true;
+    }
+    if(mine)followedSeat=sig;
+    if(t.status==="closed"&&!mine){const r=rootOf(t);if(r&&r.id!==openId){openId=r.id;return true;}}
+    return false;
+  }
   function render(){
     const box=$("bptOnlineBody");if(!box)return;
     if(!me()){box.innerHTML=`<div class="bpt-ol-card"><p>Identifiez-vous d'abord (Paramètres › Mon profil) pour rejoindre une table.</p></div>`;return;}
@@ -1457,6 +1635,7 @@
     // Table supprimée par l hôte : retour au salon. Table tout juste créée : on attend la base.
     if(openId&&!t&&seen.has(openId)){openId=null;}
     if(openId&&!t){box.innerHTML=`<div class="bpt-ol-card"><p>Ouverture de la table…</p></div>`;return;}
+    if(t&&isMulti(t)&&followTour(t))return render();
     // Table ouverte : plein écran, comme le Live (en-tête et navigation de l'appli masqués).
     document.documentElement.classList.toggle("bpt-online-open",!!t&&!!$("online")?.classList.contains("active"));
     box.innerHTML=t?tableHtml(t):lobbyHtml();
@@ -1683,7 +1862,7 @@
     if(box.closest("details")?.open)adminRender();
   }
   // API utilisée par l'étape 1 du Live (bpt-live-mobilefirst.js).
-  function openTables(){return Object.values(tables).filter(t=>t&&t.status!=="finished"&&srvNow()-Number(t.createdAt||0)<MAX_AGE_MS).sort((a,b)=>b.createdAt-a.createdAt);}
+  function openTables(){return Object.values(tables).filter(t=>t&&t.status!=="finished"&&t.status!=="closed"&&!(isMulti(t)&&t.tour.root!==t.id)&&srvNow()-Number(t.createdAt||0)<MAX_AGE_MS).sort((a,b)=>b.createdAt-a.createdAt);}
   window.bptOnline={
     openTables,
     me,
