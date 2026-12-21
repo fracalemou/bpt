@@ -728,7 +728,6 @@
   }
   const bountySeenAt=new Map(),bountyDismissed=new Set();
   let bountyLaunchBusy=false;
-  function predictionOdds(st,type,name){return Number(st?.betting?.odds?.[type]?.[name])||3;}
   // 10.4.156 — écran Live, case Joueurs : chip leader et short stack d'après le dernier relevé des joueurs en lice
   // (affiché dès 2 joueurs relevés avec des stacks différents ; égalité → le premier dans l'ordre de la partie).
   function renderStackLeaders(r,players,bb){

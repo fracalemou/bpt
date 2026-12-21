@@ -302,7 +302,6 @@
     requestAnimationFrame(draw);
   }
 
-  function oddsFor(st,type,name){const raw=st?.betting?.odds?.[type]?.[name];const n=Number(raw);return Number.isFinite(n)&&n>0?n:1}
   function renderStep3(st){
     title('AVANT LE LANCEMENT','🔮 Vos pronos',3);
     const body=$('bptllBody'),players=(st.players||[]).map(p=>p.name),raw=String(api()?.getIdentityName?.()||'').trim();

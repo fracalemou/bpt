@@ -1133,11 +1133,6 @@
     return `<div class="bpt-ol-card"><h2>Tables en ligne</h2>${rows}</div>
     <div class="bpt-ol-card"><p class="bpt-ol-hint">Pour créer une partie en ligne : Live › étape 1 › « En ligne ».</p><button type="button" class="bpt-ol-primary" data-ol-live>Aller au Live</button></div>`;
   }
-  function avatar(name){
-    try{if(typeof window.bptAvatarHtml==="function")return window.bptAvatarHtml(name,"lg");}catch(_e){}
-    const init=String(name||"?").trim().split(/\s+/).slice(0,2).map(w=>w[0]||"").join("").toUpperCase();
-    return `<span class="bpt-av bpt-av-lg">${esc(init)}</span>`;
-  }
   let raiseTo=0, raiseKey="", raiseMode=false, clockMenuOpen=false;
   // 10.4.174 : anti-fausse manœuvre (12/11, Franck couché avec KK sur un flop gratuit) — à l'arrivée de la barre d'actions,
   // les touches des 0,7 premières secondes sont ignorées (la barre « Check / Couché » vient d'être remplacée par « Se coucher »

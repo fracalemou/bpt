@@ -126,9 +126,6 @@
   function refreshLastButton(){const b=$('bptStackLast');if(!b)return;
     const last=step!=='home'&&mode==='manuel'&&editingIndex==null?historyGet()[0]:null;
     show(b,!!last);if(last)b.title='Relevé de '+fmt(last.total||0)+' points';}
-  function applyLast(){const last=historyGet()[0];if(!last)return;
-    applyCounts(compatibleCounts(last.counts));
-    status('Quantités de ton dernier relevé ('+fmt(last.total||0)+' points) : corrige ce qui a changé, puis valide.');}
   function goHome(message=''){
     requestNo++;stopAI();busy=false;lastPhotoFile=null;samePhotoRetryAvailable=false;const choose=$('bptStackGoAI');if(choose)choose.disabled=false;
     const msg=$('bptStackHomeMsg');if(msg)msg.textContent=message;
