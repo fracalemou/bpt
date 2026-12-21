@@ -82,7 +82,16 @@
     try{const snap=await (await db()).ref(RUN_ROOT).once("value");const v=snap.val()||{};
       const e=Object.entries(v).find(([,x])=>x&&srvNow()-Number(x.at||0)<12*3600*1000);return e?{id:e[0],...e[1]}:null;}catch(_e){return null;}
   }
-  async function createTable(form){
+  // 10.4.194 : création unique. Le 07/12, 7 tables ont été créées en 8 s (appuis répétés pendant la connexion à Firebase,
+  // vérification non atomique). Un appel en cours est réutilisé, puis la table réserve sa place dans l'index par transaction.
+  let creating=null;
+  function createTable(form){
+    if(creating)return creating;
+    creating=createTableOnce(form).finally(()=>{creating=null;});
+    return creating;
+  }
+  const busyMsg=busy=>{const by=busy.host?` (organisateur : ${busy.host})`:"";return (busy.state==="waiting"?"Une partie en ligne est déjà en préparation"+by+" : rejoignez-la.":"Une partie en ligne est déjà en cours"+by+".");};
+  async function createTableOnce(form){
     const name=me();if(!name){alert("Identifiez-vous d'abord (Paramètres › Mon profil).");return;}
     const busy=await activeTable();
     if(busy){const by=busy.host?` (organisateur : ${busy.host})`:"";alert((busy.state==="waiting"?"Une partie en ligne est déjà en préparation"+by+" : rejoignez-la.":"Une partie en ligne est déjà en cours"+by+".")+"\n\nPartie abandonnée ? Un administrateur peut la supprimer dans Paramètres › Parties en ligne.");openId=busy.id;render();return;}
@@ -94,13 +103,31 @@
     const table={id,name:String(form.title||"").trim()||"Partie en ligne",host:name,createdAt:srvNow(),status:"waiting",
       countsForChampionship:!!form.counts,adaptive:form.adaptive!==false,maxSeats,startStack,targetHours,levelSeconds:st.levelSeconds,levels:st.levels,levelIndex:0,
       seats:{0:{name,stack:startStack,joinedAt:srvNow()}}};
-    await (await db()).ref(`${ROOT}/${id}`).set(table);
-    tables[id]=tables[id]||table;setWaiting(id);
+    const r=await db();
+    await r.ref(`${ROOT}/${id}`).set(table);
+    // Réservation atomique : refusée si une autre partie de moins de 12 h figure déjà dans l'index (création simultanée).
+    let other=null;
+    const res=await r.ref(RUN_ROOT).transaction(v=>{v=v||{};
+      const e=Object.entries(v).find(([k,x])=>k!==id&&x&&srvNow()-Number(x.at||0)<12*3600*1000);
+      if(e){other={id:e[0],...e[1]};return;}
+      v[id]={state:"waiting",name:table.name,host:name,n:1,players:name,at:srvNow()};return v;});
+    if(!res.committed){
+      await r.ref(`${ROOT}/${id}`).remove().catch(()=>{});
+      if(other){alert(busyMsg(other));openId=other.id;render();}
+      return;
+    }
+    tables[id]=tables[id]||table;
     openId=id;render();
   }
+  // 10.4.194 : Firebase annule une transaction (erreur « set ») quand l'appareil écrit au même moment dans la table
+  // (présence toutes les 10 s, aliveAt) : l'action d'un joueur pouvait se perdre. Relance jusqu'à 3 essais ; la fonction
+  // de mise à jour relit l'état à chaque essai, donc une action déjà prise en compte est refusée, jamais doublée.
   async function tx(id,mut){
-    const r=await (await db()).ref(`${ROOT}/${id}`).transaction(t=>{if(!t)return t;return mut(t)===false?undefined:t;});
-    return r&&r.committed;
+    for(let k=0;;k++){
+      try{const r=await (await db()).ref(`${ROOT}/${id}`).transaction(t=>{if(!t)return t;return mut(t)===false?undefined:t;});
+        return r&&r.committed;}
+      catch(e){if(k<2&&/^(set|overriddenBySet)$/.test(String(e?.message||e)))continue;throw e;}
+    }
   }
   // Inscription : le nombre de joueurs n'est pas imposé, chaque connecté qui rejoint prend la place libre suivante (10 max).
   async function join(id){
@@ -405,11 +432,13 @@
   function logAct(h){if(h?.last?.txt)h.log=(h.log?h.log+"|":"")+String(h.street||"preflop")[0]+":"+h.last.txt;}
 
   /* Actions d'un joueur (ou d'un joueur virtuel piloté par l'appareil de l'hôte en test local). */
-  async function act(id,action,amount,asBot=false){return tx(id,t=>applyAction(t,action,amount,asBot));}
+  async function act(id,action,amount,asBot=false,expect=null){return tx(id,t=>applyAction(t,action,amount,asBot,expect));}
   // Règle d'une action, sans accès à la base (testable seule). Renvoie false si l'action est refusée.
-  function applyAction(t,action,amount,asBot=false){
+  function applyAction(t,action,amount,asBot=false,expect=null){
     {
       const h=t.hand;if(t.status!=="running"||!h||h.street==="done"||t.pausedAt)return false;
+      // Action automatique : uniquement pour le joueur et le moment prévus (un second pilote ne joue pas à la place du suivant).
+      if(expect&&(h.no!==expect.no||h.toAct!==expect.i||Number(h.actionAt)!==Number(expect.actionAt)))return false;
       if(h.dealEnd&&srvNow()<Number(h.dealEnd)-250&&action!=="timeout"&&action!=="away"&&action!=="offline")return false; // cartes encore en cours de distribution
       const i=h.toAct,seat=t.seats?.[i];if(seat===undefined||seat===null||i===null)return false;
       if(asBot?!(seat.bot&&pilotName(t)===me()):seat.name!==me()){
@@ -632,24 +661,36 @@
     if(h.street==="done"){
       const key=`next:${h.no}`;if(autoKey!==key&&now-Number(h.at||0)>=nextHandMs(h))step(t,key,`main suivante après la main ${h.no}`,()=>nextHand(t.id));return;
     }
-    if(h.runout){const key=`run:${h.no}:${h.street}`;if(autoKey!==key&&now-Number(h.runoutAt||0)>=RUNOUT_MS)step(t,key,`tapis main ${h.no} (${h.street})`,()=>tx(t.id,x=>runoutStep(x)),true);return;}
+    if(h.runout){const key=`run:${h.no}:${h.street}`;if(autoKey!==key&&now-Number(h.runoutAt||0)>=RUNOUT_MS)step(t,key,`tapis main ${h.no} (${h.street})`,()=>tx(t.id,x=>x.hand?.no===h.no&&x.hand?.street===h.street?runoutStep(x):false),true);return;}
     const i=h.toAct;if(i===null||i===undefined)return;
     const seat=t.seats[i];const key=`${h.no}:${h.street}:${i}:${h.actionAt}`;if(autoKey===key)return;
+    const exp={no:h.no,i,actionAt:h.actionAt};
     // Joueur virtuel : si sa décision est refusée par les règles, il suit, sinon checke, sinon se couche.
     if(seat?.bot&&now-Number(h.actionAt||0)>=900){const d=botDecision(t,i);
-      step(t,key,`décision de ${firstName(t,i)} (virtuel)`,async()=>{for(const [a,v] of [[d.action,d.amount],["call"],["check"],["fold"]]){if(await act(t.id,a,v,true))return true;}return false;});return;}
-    if(seat?.away&&now-Number(h.actionAt||0)>=600){step(t,key,`jeu automatique de ${firstName(t,i)} (absent)`,()=>act(t.id,"away"),true);return;}
-    if(seat&&!seat.bot&&t.seen&&!seenRecently(t,seat.name)&&now-Number(h.actionAt||0)>=600){step(t,key,`jeu automatique de ${firstName(t,i)} (déconnecté)`,()=>act(t.id,"offline"),true);return;}
-    if(now-Number(h.actionAt||0)>=TURN_MS)step(t,key,`délai dépassé pour ${firstName(t,i)}`,()=>act(t.id,"timeout"),true);
+      step(t,key,`décision de ${firstName(t,i)} (virtuel)`,async()=>{for(const [a,v] of [[d.action,d.amount],["call"],["check"],["fold"]]){if(await act(t.id,a,v,true,exp))return true;}return false;});return;}
+    if(seat?.away&&now-Number(h.actionAt||0)>=600){step(t,key,`jeu automatique de ${firstName(t,i)} (absent)`,()=>act(t.id,"away",0,false,exp),true);return;}
+    if(seat&&!seat.bot&&t.seen&&!seenRecently(t,seat.name)&&now-Number(h.actionAt||0)>=600){step(t,key,`jeu automatique de ${firstName(t,i)} (déconnecté)`,()=>act(t.id,"offline",0,false,exp),true);return;}
+    if(now-Number(h.actionAt||0)>=TURN_MS)step(t,key,`délai dépassé pour ${firstName(t,i)}`,()=>act(t.id,"timeout",0,false,exp),true);
   }
   // Vigie (tous les appareils qui suivent la table) : une étape attendue depuis plus de 12 s est notée au journal,
   // avec le pilote attendu et l'âge de sa présence.
   let stuckKey="",watchKey="",watchSince=0;
+  // 10.4.194 : relais. Le 13/11, la main 86 est restée figée 5 min : le pilote était présent mais son appareil n'avançait
+  // plus, et personne d'autre n'avait le droit d'agir. Après 20 s de retard sous mes yeux, si je suis le premier joueur
+  // présent après le pilote attendu, je pilote aussi pendant 2 min (renouvelé tant que le blocage dure). Les étapes
+  // sont des transactions gardées : si les deux appareils agissent, la seconde action est refusée.
+  const RELAY_LATE_MS=20000,RELAY_MS=120000;let relay={id:"",until:0};
   function watchdog(){
     const t=openId&&tables[openId];if(!t||t.status!=="running"||t.pausedAt||!following())return;
     const h=t.hand;if(!h)return;const now=srvNow();
     const late=h.street==="done"?now-Number(h.at||0)-nextHandMs(h):h.runout?now-Number(h.runoutAt||0)-RUNOUT_MS:h.toAct!==null&&h.toAct!==undefined?now-Number(h.actionAt||0)-TURN_MS:0;
-    const key=`${h.no}:${h.street}:${h.actionAt}:${h.runoutAt||0}`;if(key!==watchKey){watchKey=key;watchSince=now;}if(late<12000||now-watchSince<8000||stuckKey===key)return;stuckKey=key; // situation inchangée depuis 8 s sous mes yeux
+    const key=`${h.no}:${h.street}:${h.actionAt}:${h.runoutAt||0}`;if(key!==watchKey){watchKey=key;watchSince=now;} // situation inchangée depuis 8 s sous mes yeux
+    if(late>=RELAY_LATE_MS&&now-watchSince>=8000&&pilotName(t)!==me()&&mySeat(t)){
+      const p0=pilotName(t),next=seatsOf(t).filter(s=>!s.bot&&s.name!==p0&&seenRecently(t,s.name)).sort((a,b)=>a.i-b.i)[0];
+      if(next?.name===me()&&!(relay.id===t.id&&now<relay.until)){relay={id:t.id,until:now+RELAY_MS};autoKey="";
+        plog(t.id,"relais",`main ${h.no} (${h.street}) bloquée depuis ${Math.round(late/1000)} s : relais du pilote ${String(p0).split(" ")[0]}`);}
+    }
+    if(late<12000||now-watchSince<8000||stuckKey===key)return;stuckKey=key;
     const p=pilotName(t),seenAgo=Math.round((now-Number(t.seen?.[seenKey(p)]||0))/1000);
     plog(t.id,"figée",`main ${h.no} (${h.street}) en attente depuis ${Math.round(late/1000)} s · pilote attendu : ${String(p).split(" ")[0]} (présence il y a ${t.seen?.[seenKey(p)]?seenAgo+" s":"jamais"})${p===me()?" · c'est moi":""}`);
   }
@@ -718,6 +759,7 @@
   const seenRecently=(t,name)=>srvNow()-Number(t.seen?.[seenKey(name)]||0)<SEEN_MS;
   // Pilote des automatismes : l'hôte s'il est présent, sinon le premier joueur présent (ordre des places).
   function pilotName(t){
+    if(relay.id===t.id&&srvNow()<relay.until&&mySeat(t))return me();
     if(!t.seen||seenRecently(t,t.host))return t.host;
     const c=seatsOf(t).filter(s=>!s.bot).sort((a,b)=>a.i-b.i).find(s=>seenRecently(t,s.name));
     return c?c.name:t.host;
@@ -1425,11 +1467,22 @@
   }
 
   /* ---------- Écoute ---------- */
+  // 10.4.194 : tables en préparation jamais lancées, créées il y a plus de 24 h (abandonnées) : supprimées, une fois
+  // par séance, par transaction (une table lancée entre-temps n'est pas touchée). Leur entrée d'index part ensuite
+  // avec la vérification de l'index. Elles n'ont ni mains ni historique.
+  const purged=new Set();
+  function purgeStale(r){
+    for(const [id,t] of Object.entries(tables)){
+      if(!t||t.status!=="waiting"||purged.has(id)||srvNow()-Number(t.createdAt||0)<MAX_AGE_MS)continue;purged.add(id);
+      r.ref(`${ROOT}/${id}`).transaction(x=>{if(!x)return x;if(x.status!=="waiting"||srvNow()-Number(x.createdAt||0)<MAX_AGE_MS)return;return null;})
+        .then(res=>{if(res?.committed)r.ref(`${RUN_ROOT}/${id}`).remove().catch(()=>{});}).catch(()=>{});
+    }
+  }
   async function listen(on){
     if(on===listening)return;listening=on;
     try{
       const r=await db();
-      if(on){ref=r.ref(ROOT);ref.on("value",snap=>{tables=snap.val()||{};tablesLoaded=true;Object.keys(tables).forEach(k=>seen.add(k));
+      if(on){ref=r.ref(ROOT);ref.on("value",snap=>{tables=snap.val()||{};tablesLoaded=true;Object.keys(tables).forEach(k=>seen.add(k));purgeStale(r);
         // Les signaux de présence (seen) changent toutes les 10 s : ils ne doivent pas redessiner la table (ni relancer les animations).
         const sig=JSON.stringify(Object.values(tables).map(t=>t&&{...t,seen:null}));
         if(sig!==lastSig){lastSig=sig;render();}

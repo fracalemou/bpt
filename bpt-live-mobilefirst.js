@@ -128,8 +128,11 @@
             if(!window.bptOnline){alert('Module en ligne indisponible.');return;}
             // Une seule partie en ligne à la fois : s'il en existe une, on l'ouvre au lieu d'en créer une autre.
             const act=window.bptOnline.active?.();if(act){window.bptOnline.open(act.id);return;}
+            // 10.4.194 : bouton bloqué pendant la création (appuis répétés = plusieurs tables le 07/12).
+            const go=document.getElementById('bptllOnlineGo');if(go?.disabled)return;if(go){go.disabled=true;go.dataset.label=go.textContent;go.textContent='Création…';}
             window.bptOnline.create({title:'',startStack:l.stack?.value,targetHours:l.hours?.value,adaptive:l.structure?.value!=='classic',counts:!!counts?.checked})
-              .catch(e=>alert('Création impossible : '+(e?.message||e)));
+              .catch(e=>alert('Création impossible : '+(e?.message||e)))
+              .finally(()=>{if(go&&go.isConnected){go.disabled=false;go.textContent=go.dataset.label||'Créer la table en ligne →';}});
           }),{id:'bptllOnlineGo'})
         : button('Continuer →',true,()=>{if(!String(l.location?.value||'').trim()){alert('Indiquez le nom / lieu de la partie.');return;}step=2;render(true)})
     ]);
