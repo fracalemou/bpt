@@ -13,7 +13,10 @@
      La table d'inscription devient la table 1 (racine, jamais fermée : c'est la table finale) ; les autres tables
      ({id}-2, {id}-3…) portent tour:{root,no}. La racine porte tour:{root,no:1,tables:[…],n}. Chrono commun (même
      lancement, mêmes niveaux, pauses calées sur le même horaire), classement global (ordre des éliminations),
-     lissage par le pilote de la table 1 : déplacement entre deux mains, fermeture de table, table finale. */
+     lissage par le pilote de la table 1 : déplacement entre deux mains, fermeture de table, table finale.
+     10.4.196 : mains, chat et journal de toutes les tables rangés sous la table 1 (historique et bilan uniques) ;
+     demandes de rejoindre / de reprise portées par la table 1 ; arrivant placé à la grosse blinde au plus tôt,
+     jamais au bouton sans avoir payé (il attend une main). */
   const MAX_REG=30,HOLD_MS=12000;
   const tourOf=t=>t?.tour?.root?t.tour:null;
   const isMulti=t=>!!tourOf(t);
@@ -311,12 +314,37 @@
     const list=inPlay(t);if(t.status==="finished")return;
     t.status="finished";t.finishedAt=srvNow();t.winner=list.length?t.seats[list[0]].name:null;
   }
+  // Arrivée en cours de partie (joueur déplacé ou accepté) : place qui paiera la grosse blinde le plus tôt (règle TDA de
+  // la « pire position ») ; jamais la place qui recevrait le bouton à la main suivante sans avoir payé de blinde.
+  function seatCandidates(x){
+    const out=[];for(let i=0;i<MAX_PLAYERS;i++){const s=x.seats?.[i];if(!s||!s.name)out.push(i);}
+    // Table pleine : place d'un éliminé reprise (jamais celle d'un joueur qui a des cartes dans la main en cours).
+    seatsOf(x).filter(s=>s.i<MAX_PLAYERS&&Number(s.stack)<=0&&x.out?.[K(s.i)]&&!(x.hand&&x.hand.street!=="done"&&x.hand.hole?.[s.i])).forEach(s=>out.push(s.i));
+    return out;
+  }
+  function arrivalSeat(x){
+    const cands=seatCandidates(x);if(!cands.length)return undefined;
+    const d=x.hand?.dealer;if(d===null||d===undefined)return cands[0];
+    const rank=c=>{
+      const list=[...new Set([...inPlay(x),c])].sort((a,b)=>a-b);if(list.length<3)return 0;
+      const dealer=nextOf(list,d);if(dealer===c)return 99; // bouton gratuit : interdit si une autre place existe
+      const bb=nextOf(list,nextOf(list,dealer));let k=0,p=bb;while(p!==c&&k<list.length){p=nextOf(list,p);k++;}return k;
+    };
+    return cands.slice().sort((a,b)=>rank(a)-rank(b)||a-b)[0];
+  }
+  function seatArrival(x,i,seat){
+    if(x.out?.[K(i)]){x.out["m"+i+"_"+srvNow()]=x.out[K(i)];delete x.out[K(i)];} // élimination gardée sous une autre clé (classement)
+    x.seats[i]={...seat,joinedAt:srvNow(),fresh:true};
+  }
   function dealHand(t){
-    const list=inPlay(t);
+    let list=inPlay(t);
     if(list.length<2){if(lastStanding(t))finishTournament(t);return;} // multi-table : la table attend un joueur transféré
     const prev=t.hand?t.hand.dealer:null;
     // Première main : bouton tiré au sort ; ensuite il passe au joueur suivant encore en jeu.
-    const dealer=prev===null||prev===undefined?list[Math.floor(Math.random()*list.length)]:nextOf(list,prev);
+    let dealer=prev===null||prev===undefined?list[Math.floor(Math.random()*list.length)]:nextOf(list,prev);
+    // Nouvel arrivé assis juste après le bouton (seule place libre) : il attend que le bouton soit passé (une main).
+    let skip=null;if(t.seats[dealer]?.fresh&&list.length>2){skip=dealer;list=list.filter(i=>i!==skip);dealer=nextOf(list,prev);}
+    inPlay(t).forEach(i=>{if(t.seats[i]?.fresh)delete t.seats[i].fresh;});
     const headsUp=list.length===2;
     const sb=headsUp?dealer:nextOf(list,dealer), bb=nextOf(list,sb);
     const deck=freshDeck(), hole={};
@@ -324,7 +352,7 @@
     for(let round=0;round<2;round++)order.forEach(i=>{hole[i]=(hole[i]?hole[i]+",":"")+deck.shift();});
     const level=levelAt(t).index, lv=t.levels?.[level]||{sb:25,bb:50};
     t.hand={no:(Number(t.hand?.no)||0)+1,level,dealer,sb,bb,deck:deck.join(","),hole,board:"",street:"preflop",at:srvNow(),
-      bets:{},contrib:{},folded:{},allin:{},acted:{},currentBet:Number(lv.bb)||50,minRaise:Number(lv.bb)||50,result:null,showdown:false};
+      bets:{},contrib:{},folded:{},allin:{},acted:{},currentBet:Number(lv.bb)||50,minRaise:Number(lv.bb)||50,result:null,showdown:false,...(skip!==null?{waiting:skip}:{})};
     t.levelIndex=level;
     try{adaptLevels(t);}catch(_e){}
     commit(t,sb,Number(lv.sb)||25);commit(t,bb,Number(lv.bb)||50);
@@ -531,12 +559,20 @@
      t.takeoverRequest = {name, at} : un joueur assis demande à devenir organisateur ; acceptation, refus, ou reprise
      forcée avec le code BPT après 30 s sans réponse. */
   const TAKEOVER_MS=30000, FORCE_CODE="bpt";
+  // Multi-table : demandes de rejoindre et de reprise portées par la table 1 (l'organisateur les voit depuis n'importe
+  // quelle table) ; le joueur accepté est assis à la table la moins remplie qui a une place.
+  const reqId=t=>isMulti(t)?t.tour.root:t?.id;
+  const inTour=t=>tourTables(t).some(x=>mySeat(x));
+  function joinTarget(t){
+    return tourTables(t).filter(x=>x.status==="running"&&!x.closing&&alive(x)<MAX_PLAYERS&&seatCandidates(x).length)
+      .sort((a,b)=>alive(a)-alive(b)||(a.tour?.no||1)-(b.tour?.no||1))[0]||null;
+  }
   async function requestJoin(id){
-    const name=me();if(!name)return;
-    const ok=await tx(id,t=>{
+    const name=me();if(!name)return;const t0=tables[id];if(!t0)return;
+    if(inTour(t0))return;
+    const ok=!!joinTarget(t0)&&await tx(reqId(t0),t=>{
       if(t.status!=="running"||mySeat(t))return false;
       if(t.joinRequest&&t.joinRequest.name!==name)return false; // une demande à la fois
-      if(seatsOf(t).length>=MAX_PLAYERS)return false;
       t.joinRequest={name,at:srvNow()};if(t.joinRefused?.name===name)t.joinRefused=null;
     });
     if(!ok)alert("Impossible pour l’instant : une autre demande est en attente ou la table est complète.");
@@ -567,19 +603,29 @@
     if(t.status==="waiting"&&!mySeat(t))join(id);
   }
   async function answerJoin(id,accept){
-    await tx(id,t=>{
+    const t0=tables[id];if(!t0)return;const rid=reqId(t0);let req=null;
+    const ok=await tx(rid,t=>{
       const r=t.joinRequest;if(!r||t.host!==me())return false;
-      t.joinRequest=null;
-      if(!accept){t.joinRefused={name:r.name,at:srvNow()};return;}
-      if(seatsOf(t).some(s=>s.name===r.name)||seatsOf(t).length>=MAX_PLAYERS)return;
-      let i=0;while(t.seats[i]&&t.seats[i].name)i++;
-      t.seats[i]={name:r.name,stack:Number(t.startStack)||20000,joinedAt:srvNow(),late:true};
-      t.lastJoin={name:r.name,at:srvNow()};
+      req=r;t.joinRequest=null;
+      if(!accept)t.joinRefused={name:r.name,at:srvNow()};
     });
+    if(!ok||!accept||!req)return;
+    const name=req.name,dst=joinTarget(t0);
+    const seated=!!dst&&!tourTables(t0).some(x=>seatsOf(x).some(s=>s.name===name))&&await tx(dst.id,x=>{
+      if(x.status!=="running"||seatsOf(x).some(s=>s.name===name))return false;x.seats=x.seats||{};
+      const i=arrivalSeat(x);if(i===undefined)return false;
+      seatArrival(x,i,{name,stack:Number(x.startStack)||20000,late:true});
+      x.lastJoin={name,at:srvNow()};
+    });
+    if(!seated){alert(`${String(name).split(" ")[0]} n’a pas pu être placé : plus de place libre.`);return;}
+    if(isMulti(t0)){
+      await tx(rid,x=>{x.lastJoin={name,at:srvNow(),table:dst.tour.no};if(x.tour)x.tour.players=(Number(x.tour.players)||0)+1;});
+      plog(rid,"organisation",`${name} rejoint le tournoi : table ${dst.tour.no}`);
+    }
   }
   async function requestTakeover(id){
     const name=me();if(!name)return;
-    const t0=tables[id];
+    const t1=tables[id],rid=reqId(t1),t0=tables[rid]||t1,seated=!!t1&&inTour(t1);
     if(t0?.takeoverRequest?.name===name){ // demande déjà envoyée : reprise forcée possible après 30 s
       const left=Math.ceil((TAKEOVER_MS-(srvNow()-Number(t0.takeoverRequest.at||0)))/1000);
       if(left>0){alert(`L’organisateur a encore ${left} s pour répondre.`);return;}
@@ -587,26 +633,26 @@
       const code=await (window.bptPrompt||((m,t,c)=>Promise.resolve(prompt(m,''))))("Aucune réponse de l’organisateur depuis 30 secondes.\n\nSaisissez le code BPT pour forcer la reprise de la table :","Reprendre la table","Reprendre",{placeholder:"Code BPT"});
       if(code===null)return;
       if(String(code).trim().toLowerCase()!==FORCE_CODE){await (window.bptMessage||(m=>Promise.resolve(alert(m))))("Code BPT incorrect.","Reprendre la table");return;}
-      await tx(id,t=>{if(t.takeoverRequest?.name!==name)return false;t.host=name;t.takeoverRequest=null;});
+      await tx(rid,t=>{if(t.takeoverRequest?.name!==name)return false;t.host=name;t.takeoverRequest=null;});
       return;
     }
-    const ok=await tx(id,t=>{
-      if(t.status!=="running"||t.host===name||!mySeat(t))return false;
+    const ok=await tx(rid,t=>{
+      if(t.status!=="running"||t.host===name||!seated)return false;
       if(t.takeoverRequest&&t.takeoverRequest.name!==name)return false;
       t.takeoverRequest={name,at:srvNow()};
     });
     if(!ok)alert("Une autre demande de reprise est déjà en attente.");
   }
   async function answerTakeover(id,accept){
-    await tx(id,t=>{const r=t.takeoverRequest;if(!r||t.host!==me())return false;if(accept)t.host=r.name;t.takeoverRequest=null;});
+    await tx(reqId(tables[id])||id,t=>{const r=t.takeoverRequest;if(!r||t.host!==me())return false;if(accept)t.host=r.name;t.takeoverRequest=null;});
   }
   function requestsHtml(t,isHost,mine){
-    const out=[],fn=n=>esc(String(n||"").split(" ")[0]);
+    const out=[],fn=n=>esc(String(n||"").split(" ")[0]);t=rootOf(t)||t;
     if(isHost&&t.joinRequest)out.push(`<div class="bpt-ol-req"><span><b>${fn(t.joinRequest.name)}</b> demande à rejoindre la partie</span><button type="button" class="is-ok" data-ol-join-ans="1">Accepter</button><button type="button" data-ol-join-ans="0">Refuser</button></div>`);
     if(isHost&&t.takeoverRequest)out.push(`<div class="bpt-ol-req"><span><b>${fn(t.takeoverRequest.name)}</b> demande à reprendre l’organisation</span><button type="button" class="is-ok" data-ol-take-ans="1">Accepter</button><button type="button" data-ol-take-ans="0">Refuser</button></div>`);
     if(!isHost&&t.takeoverRequest?.name===me()){const left=Math.max(0,Math.ceil((TAKEOVER_MS-(srvNow()-Number(t.takeoverRequest.at||0)))/1000));
       out.push(`<div class="bpt-ol-req is-info"><span>Demande de reprise envoyée${left?` · réponse attendue (<b data-ol-take-left="${t.takeoverRequest.at}">${left}</b> s)`:" · pas de réponse"}</span>${left?"":`<button type="button" class="is-ok" data-ol-take>Forcer la reprise</button>`}</div>`);}
-    if(t.lastJoin&&srvNow()-Number(t.lastJoin.at||0)<8000&&t.lastJoin.name!==me())out.push(`<div class="bpt-ol-req is-info"><span><b>${fn(t.lastJoin.name)}</b> rejoint la partie à la prochaine main</span></div>`);
+    if(t.lastJoin&&srvNow()-Number(t.lastJoin.at||0)<8000&&t.lastJoin.name!==me())out.push(`<div class="bpt-ol-req is-info"><span><b>${fn(t.lastJoin.name)}</b> rejoint la partie à la prochaine main${t.lastJoin.table?` · table ${t.lastJoin.table}`:""}</span></div>`);
     return out.join("");
   }
   /* Chrono (hôte) : ±1 min, pause/reprise, niveau précédent/suivant. On décale l'heure de départ, les durées restent intactes. */
@@ -710,7 +756,7 @@
   function autopilotTable(t){
     if(t.status==="waiting"||t.status==="closed")return;
     if(!following()||pilotName(t)!==me()){if(S.pilotOf===t.id)S.pilotOf="";S.hostGone.id="";return;} // table non suivie : données figées, on laisse piloter un autre joueur
-    if(S.pilotOf!==t.id){S.pilotOf=t.id;if(t.status==="running")plog(t.id,"pilote",me()===t.host?"l'hôte pilote la table":`prend le relais (hôte ${String(t.host).split(" ")[0]} absent)`);}
+    if(S.pilotOf!==t.id){S.pilotOf=t.id;if(t.status==="running")plog(t.id,"pilote",me()===hostOf(t)?"l'hôte pilote la table":`prend le relais (hôte ${String(hostOf(t)).split(" ")[0]} absent)`);}
     adoptHost(t);
     if(S.autoKey&&srvNow()-S.autoAt>AUTO_RETRY_MS){if(!S.autoOk)plog(t.id,"relance",S.autoLabel+" : sans effet après "+Math.round((srvNow()-S.autoAt)/1000)+" s, relancée");S.autoKey="";}
     if(t.status==="finished"&&!t.runningCleared){t.runningCleared=true;setRunning(t.id,false);}
@@ -802,11 +848,8 @@
     const seated=await tx(mv.to,x=>{
       if(x.status!=="running")return false;x.seats=x.seats||{};
       if(seatsOf(x).some(s=>s.name===name))return;
-      let i=0;while(i<MAX_PLAYERS&&x.seats[i]&&x.seats[i].name)i++;
-      if(i>=MAX_PLAYERS){i=seatsOf(x).find(s=>Number(s.stack)<=0&&x.out?.[K(s.i)]&&!(x.hand&&x.hand.street!=="done"&&x.hand.hole?.[s.i]))?.i;if(i===undefined)return false;}
-      // Place d'un éliminé reprise : son élimination est gardée sous une autre clé (classement).
-      if(x.out?.[K(i)]){x.out["m"+i+"_"+srvNow()]=x.out[K(i)];delete x.out[K(i)];}
-      x.seats[i]={name,stack:Number(mv.seat.stack)||0,joinedAt:srvNow(),movedAt:srvNow(),...(mv.seat.bot?{bot:true}:{})};
+      const i=arrivalSeat(x);if(i===undefined)return false;
+      seatArrival(x,i,{name,stack:Number(mv.seat.stack)||0,movedAt:srvNow(),...(mv.seat.bot?{bot:true}:{})});
     });
     if(!seated){const d=tables[mv.to];if(d&&d.status!=="running"){ // table d'arrivée fermée entre-temps : on vise la table 1
         const r=rootOf(d);await tx(srcId,x=>{if(!x.moving?.[nk])return false;x.moving[nk].to=r.id;});}return false;}
@@ -1039,6 +1082,8 @@
      Écrit par l appareil pilote à la fin de chaque main (écriture idempotente). Cartes privées : seules celles montrées
      à l abattage sont gardées. Supprimé avec la table ou avec la partie hors classement. */
   const HANDS_ROOT="bpt/online/hands";
+  // Multi-table : mains, chat et journal de toutes les tables sont rangés sous la table 1 (bilan et historique uniques).
+  const logId=t=>isMulti(t)?t.tour.root:t?.id;
   // Historique du chat (messages et objets envoyés), gardé avec la partie ; bpt/online/fx ne sert qu à l animation (2 min).
   const CHATLOG_ROOT="bpt/online/chatlog";
   /* Journal du pilote (bpt/online/pilotlog/{idTable}) : prise de la main, départ du pilote, étapes refusées, en erreur ou
@@ -1046,28 +1091,31 @@
   const PLOG_ROOT="bpt/online/pilotlog";
   const plogLast=new Map();
   function plog(id,ev,info){
-    if(!id)return;const k=ev+"|"+info;if(srvNow()-(plogLast.get(k)||0)<5000)return;plogLast.set(k,srvNow());
+    if(!id)return;const pt=tables[id];if(isMulti(pt)&&pt.tour.root!==id){info=`T${pt.tour.no} · ${info}`;id=pt.tour.root;}const k=ev+"|"+info;if(srvNow()-(plogLast.get(k)||0)<5000)return;plogLast.set(k,srvNow());
     db().then(d=>d.ref(`${PLOG_ROOT}/${id}`).push({at:srvNow(),by:me()||"?",ev,info:String(info||"").slice(0,200),v:typeof BPT_APP_VERSION==="string"?BPT_APP_VERSION:""})).catch(()=>{});
   }
   // Jetons récupérés par un joueur sur la main, jeton indivisible compris (au premier gagnant, comme dans finishHand).
   const wonBack=(h,i)=>(h.result||[]).reduce((a,r)=>{const w=r.winners||[],k=w.indexOf(i);if(k<0)return a;const sh=Math.floor(r.amount/w.length);return a+sh+(k<r.amount-sh*w.length?1:0);},0);
-  let loggedHand="";
+  const loggedHand=new Map(); // par table : le pilote peut faire avancer plusieurs tables
   function handRecord(t){
     const h=t.hand,lv=t.levels?.[h.level]||{},players={};
     Object.keys(h.hole||{}).map(Number).filter(i=>h.hole[i]&&t.seats?.[i]).forEach(i=>{
       const back=wonBack(h,i);
       players[K(i)]={name:t.seats[i].name,hole:(h.showdown&&!folded(h,i))||h.shown?.[K(i)]?h.hole[i]:"",net:back-(Number(h.contrib?.[K(i)])||0)};});
-    return {no:h.no,at:Number(h.at)||srvNow(),level:(Number(h.level)||0)+1,sb:Number(lv.sb)||0,bb:Number(lv.bb)||0,
+    return {no:h.no,...(isMulti(t)?{table:t.tour.no}:{}),at:Number(h.at)||srvNow(),level:(Number(h.level)||0)+1,sb:Number(lv.sb)||0,bb:Number(lv.bb)||0,
       dealer:t.seats?.[h.dealer]?.name||"",board:h.board||"",log:h.log||"",showdown:!!h.showdown,players,
       result:(h.result||[]).map(r=>({amount:r.amount,winners:(r.winners||[]).map(i=>t.seats?.[i]?.name||"").join(", "),hand:r.hand||"",cards:r.cards||""}))};
   }
   function logHand(t){
-    const key=t.id+":"+t.hand.no+":"+Object.keys(t.hand.shown||{}).join();if(loggedHand===key)return; // réécrite si le gagnant montre ensuite ses cartesloggedHand=key;
-    (async()=>{try{await (await db()).ref(`${HANDS_ROOT}/${t.id}/m${String(t.hand.no).padStart(4,"0")}`).set(handRecord(t));}catch(_e){loggedHand="";}})();
+    const key=t.hand.no+":"+Object.keys(t.hand.shown||{}).join();if(loggedHand.get(t.id)===key)return; // réécrite si le gagnant montre ensuite ses cartes
+    loggedHand.set(t.id,key);const no=String(t.hand.no).padStart(4,"0");
+    (async()=>{try{await (await db()).ref(`${HANDS_ROOT}/${logId(t)}/${isMulti(t)?`t${t.tour.no}_`:""}m${no}`).set(handRecord(t));}catch(_e){loggedHand.delete(t.id);}})();
   }
   /* Statistiques de la partie, calculées à partir de l'historique des mains (bpt/online/hands) :
      mains reçues, mains jouées (VPIP : mise volontaire avant le flop), mains gagnées, abattages gagnés, relances,
      plus gros pot gagné, meilleure combinaison ; et les faits marquants de la soirée. */
+  const handLbl=m=>`${m.table?`T${m.table} · `:""}main ${m.no}`;
+  const byTime=(a,b)=>(Number(a.at)||0)-(Number(b.at)||0)||(Number(a.table)||0)-(Number(b.table)||0)||a.no-b.no;
   function computeStats(list){
     const P={},get=n=>P[n]=P[n]||{name:n,dealt:0,vpip:0,won:0,sdWon:0,raises:0,bigPot:0,best:null,bestRank:-1};
     const first=n=>String(n||"").split(" ")[0];
@@ -1082,9 +1130,9 @@
       pre.forEach(n=>get(n).vpip++);
       (m.result||[]).forEach(r=>{const ws=String(r.winners||"").split(", ").filter(Boolean);const amt=Number(r.amount)||0;
         ws.forEach(n=>{const p=get(n);p.won++;if(m.showdown)p.sdWon++;if(amt>p.bigPot)p.bigPot=amt;});
-        if(ws.length&&(!bigPot||amt>bigPot.amount))bigPot={amount:amt,who:ws,no:m.no};
+        if(ws.length&&(!bigPot||amt>bigPot.amount))bigPot={amount:amt,who:ws,no:handLbl(m)};
         const rk=HAND_NAMES.indexOf(r.hand);if(m.showdown&&rk>=0)ws.forEach(n=>{const p=get(n);if(rk>p.bestRank){p.bestRank=rk;p.best=r.hand;}
-          if(!bestHand||rk>bestHand.rank)bestHand={rank:rk,hand:r.hand,who:n,no:m.no};});});
+          if(!bestHand||rk>bestHand.rank)bestHand={rank:rk,hand:r.hand,who:n,no:handLbl(m)};});});
     });
     // Une victoire partagée compte pour chaque gagnant mais une seule fois par main.
     return {players:Object.values(P).sort((a,b)=>b.won-a.won||b.bigPot-a.bigPot),bigPot,bestHand,hands:list.length};
@@ -1096,8 +1144,8 @@
     const top=(k,f=x=>x[k])=>ps.slice().sort((a,b)=>f(b)-f(a))[0];
     const aggro=top("raises"),loose=top(null,p=>p.dealt>=5?p.vpip/p.dealt:-1),tight=ps.filter(p=>p.dealt>=5).sort((a,b)=>a.vpip/a.dealt-b.vpip/b.dealt)[0];
     const facts=[
-      st.bigPot&&`💰 Plus gros pot : <b>${fmt(st.bigPot.amount)}</b> pour ${st.bigPot.who.map(fn).join(" et ")} (main ${st.bigPot.no})`,
-      st.bestHand&&`🃏 Plus belle main : <b>${esc(HAND_PHRASE[st.bestHand.hand]||st.bestHand.hand)}</b> pour ${fn(st.bestHand.who)} (main ${st.bestHand.no})`,
+      st.bigPot&&`💰 Plus gros pot : <b>${fmt(st.bigPot.amount)}</b> pour ${st.bigPot.who.map(fn).join(" et ")} (${st.bigPot.no})`,
+      st.bestHand&&`🃏 Plus belle main : <b>${esc(HAND_PHRASE[st.bestHand.hand]||st.bestHand.hand)}</b> pour ${fn(st.bestHand.who)} (${st.bestHand.no})`,
       aggro&&aggro.raises&&`🔥 Le plus agressif : <b>${fn(aggro.name)}</b> · ${aggro.raises} mise${aggro.raises>1?"s":""} ou relance${aggro.raises>1?"s":""}`,
       loose&&loose.dealt>=5&&`🎲 Joue le plus de mains : <b>${fn(loose.name)}</b> · ${pct(loose.vpip,loose.dealt)}`,
       tight&&tight!==loose&&`🧊 Le plus serré : <b>${fn(tight.name)}</b> · ${pct(tight.vpip,tight.dealt)}`
@@ -1111,11 +1159,12 @@
   // Bilan de la soirée : les statistiques en ligne sont ajoutées sous le podium.
   async function fillStats(id,el){
     if(!id||!el)return;el.innerHTML="<p class=\"muted\">Chargement des statistiques…</p>";
-    try{const v=(await (await db()).ref(`${HANDS_ROOT}/${id}`).once("value")).val()||{};const list=Object.values(v).filter(Boolean).sort((a,b)=>a.no-b.no);
+    try{const v=(await (await db()).ref(`${HANDS_ROOT}/${id}`).once("value")).val()||{};const list=Object.values(v).filter(Boolean).sort(byTime);
       el.innerHTML=list.length?`<h3 class="bpt-ol-stats-title">📊 Statistiques de la partie</h3>${statsHtml(list)}`:"";}catch(_e){el.innerHTML="";}
   }
   const LOG_STREET={p:"Pré-flop",f:"Flop",t:"Turn",r:"River",d:"Fin"};
   async function showHands(id){
+    if(tables[id])id=logId(tables[id]);
     let box=$("bptOlHands");
     if(!box){box=document.createElement("div");box.id="bptOlHands";
       box.addEventListener("click",e=>{if(e.target===box||e.target.closest("[data-hands-close]")){box.hidden=true;return;}
@@ -1124,7 +1173,7 @@
     const host=document.fullscreenElement||document.body;if(box.parentElement!==host||box.nextElementSibling)host.append(box);
     box.hidden=false;box.dataset.tab="hands";box.innerHTML=`<div class="bpt-ol-hands"><div class="bpt-ol-hands-head"><b>📜 Historique</b><button type="button" data-hands-close aria-label="Fermer">×</button></div><p>Chargement…</p></div>`;
     let list=[],chat=[],plogs=[];
-    try{const v=(await (await db()).ref(`${HANDS_ROOT}/${id}`).once("value")).val()||{};list=Object.values(v).filter(Boolean).sort((a,b)=>b.no-a.no);}catch(_e){}
+    try{const v=(await (await db()).ref(`${HANDS_ROOT}/${id}`).once("value")).val()||{};list=Object.values(v).filter(Boolean).sort((a,b)=>byTime(b,a));}catch(_e){}
     try{const v=(await (await db()).ref(`${CHATLOG_ROOT}/${id}`).once("value")).val()||{};chat=Object.values(v).filter(Boolean).sort((a,b)=>b.at-a.at);}catch(_e){}
     try{const v=(await (await db()).ref(`${PLOG_ROOT}/${id}`).once("value")).val()||{};plogs=Object.values(v).filter(Boolean).sort((a,b)=>b.at-a.at);}catch(_e){}
     const cards=c=>split(c).map(x=>cardHtml(x)).join("");
@@ -1133,7 +1182,7 @@
       const r0=m.result?.[0]||{},pot=(m.result||[]).reduce((a,r)=>a+(Number(r.amount)||0),0);
       const steps={};String(m.log||"").split("|").filter(Boolean).forEach(x=>{const k=x[0];(steps[k]=steps[k]||[]).push(x.slice(2));});
       const ps=Object.values(m.players||{}).sort((a,b)=>b.net-a.net);
-      return `<details class="bpt-ol-hand"><summary><b>Main ${m.no}</b><span>${esc(String(r0.winners||"—").split(", ").map(n=>n.split(" ")[0]).join(" et "))} · ${fmt(pot)}${r0.hand?" · "+esc(r0.hand):""}</span><small>Niv. ${m.level} · ${fmt(m.sb)}/${fmt(m.bb)} · ${new Date(m.at).toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"})}</small></summary>
+      return `<details class="bpt-ol-hand"><summary><b>${m.table?`T${m.table} · `:""}Main ${m.no}</b><span>${esc(String(r0.winners||"—").split(", ").map(n=>n.split(" ")[0]).join(" et "))} · ${fmt(pot)}${r0.hand?" · "+esc(r0.hand):""}</span><small>Niv. ${m.level} · ${fmt(m.sb)}/${fmt(m.bb)} · ${new Date(m.at).toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"})}</small></summary>
         ${m.board?`<div class="bpt-ol-hand-board">${cards(m.board)}</div>`:""}
         <div class="bpt-ol-hand-players">${ps.map(p=>`<div><span>${esc(p.name)}${p.name===m.dealer?" <i>D</i>":""}</span><span class="bpt-ol-hand-hole">${p.hole?cards(p.hole):""}</span>${signed(Number(p.net)||0)}</div>`).join("")}</div>
         <div class="bpt-ol-hand-log">${Object.keys(LOG_STREET).filter(k=>steps[k]).map(k=>`<div><b>${LOG_STREET[k]}</b><span>${steps[k].map(esc).join(" · ")}</span></div>`).join("")}</div>
@@ -1141,7 +1190,7 @@
     const fn=n=>esc(String(n||"").split(" ")[0]);
     const chatBody=chat.length?chat.map(c=>{const it=FX_ITEMS.find(x=>x[0]===c.kind);
       return `<div class="bpt-ol-chat-row"><small>${new Date(c.at).toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit"})}</small><b>${fn(c.from)}${c.to&&c.to!=="all"?` → ${fn(c.to)}`:""}</b><span>${c.kind==="say"?esc(c.text):it?`${it[1]} ${esc(it[2])}`:""}</span></div>`;}).join(""):"<p>Aucun message pour cette partie.</p>";
-    const PLOG_ICO={organisation:"🎩",pilote:"👑",départ:"🚪",refus:"⛔",erreur:"⚠️",relance:"🔁",figée:"🧊",veille:"⏸️"};
+    const PLOG_ICO={lissage:"🔀",relais:"🤝",organisation:"🎩",pilote:"👑",départ:"🚪",refus:"⛔",erreur:"⚠️",relance:"🔁",figée:"🧊",veille:"⏸️"};
     const plogBody=plogs.length?plogs.map(l=>`<div class="bpt-ol-chat-row is-${esc(l.ev)}"><small>${new Date(l.at).toLocaleTimeString("fr-FR",{hour:"2-digit",minute:"2-digit",second:"2-digit"})}</small><b>${PLOG_ICO[l.ev]||"•"} ${fn(l.by)}</b><span>${esc(l.info)}${l.v?` <i>${esc(l.v)}</i>`:""}</span></div>`).join(""):"<p>Rien à signaler : aucun relais, refus, blocage ni absence notés pour cette partie.</p>";
     const tab=["chat","stats","plog"].includes(box.dataset.tab)?box.dataset.tab:"hands";
     box.querySelector(".bpt-ol-hands").innerHTML=`<div class="bpt-ol-hands-head"><b>📜 Historique</b><button type="button" data-hands-close aria-label="Fermer">×</button></div>
@@ -1236,7 +1285,7 @@
     if(kind==="say"&&!entry.text)return;
     try{
       const r=(await db()).ref(`${FX_ROOT}/${t.id}`);await r.push(entry);
-      (await db()).ref(`${CHATLOG_ROOT}/${t.id}`).push(entry).catch?.(()=>{});
+      (await db()).ref(`${CHATLOG_ROOT}/${logId(t)}`).push(entry).catch?.(()=>{});
       // Ménage : chacun efface les envois de plus de 2 minutes qu'il voit passer.
       r.once&&r.once("value").then(s=>{const v=s.val()||{};Object.entries(v).forEach(([k,e])=>{if(srvNow()-Number(e?.at||0)>FX_KEEP_MS)r.child(k).remove();});}).catch(()=>{});
     }catch(e){alert("Envoi impossible : "+(e.message||e));}
@@ -1344,9 +1393,11 @@
     return `<div class="bpt-ol-note bpt-ol-tour">🏁 ${tt.length>1?"":`Table finale · `}${left}${total?` / ${total}`:""} en jeu${tt.length>1?" "+tt.map(x=>`<button type="button" class="bpt-ol-tour-t${x.id===t.id?" is-on":""}" data-ol-open="${esc(x.id)}">T${x.tour.no} · ${inPlay(x).length}</button>`).join(" "):""}</div>`;
   }
   function tableHtml(t){
-    const seats=seatsOf(t),mine=mySeat(t),isHost=t.host===me(),running=t.status==="running";
+    const seats=seatsOf(t),mine=mySeat(t),isHost=hostOf(t)===me(),running=t.status==="running";
+    // Multi-table : je joue à une autre table du tournoi (je regarde celle-ci) → pas spectateur, bouton de retour.
+    const myTable=!mine&&isMulti(t)?tourTables(t).find(x=>x.status==="running"&&mySeat(x)):null;
     // Spectateur : partie lancée (ou terminée) sans y être assis → aucune action, seulement quitter.
-    const spectator=!mine&&t.status!=="waiting";
+    const spectator=!mine&&!myTable&&t.status!=="waiting";
     // En attente : durée des niveaux recalculée à chaque arrivée/départ (même calcul qu'au lancement).
     const preview=t.status==="waiting"?structure(Math.max(2,seats.length),Number(t.targetHours)||2,Number(t.startStack)||20000):null;
     const levelsShown=preview?preview.levels:t.levels;
@@ -1420,9 +1471,10 @@
     if(lastHandShowing(t))actions.push(`<button type="button" class="bpt-ol-primary" data-ol-final>Voir le classement →</button>`);
     if(t.status==="finished"&&!lastHandShowing(t)&&t.publishedToHistory)actions.push(`<button type="button" class="bpt-ol-primary" data-ol-summary>📊 Bilan de la soirée</button>`);
     if(!lastHandShowing(t)&&t.status==="finished"&&!spectator)actions.push(`<button type="button" data-ol-live>Retour au Live</button>`);
+    if(myTable)actions.push(`<button type="button" class="bpt-ol-primary" data-ol-open="${esc(myTable.id)}">↩ Ma table · table ${myTable.tour.no}</button>`);
     if(spectator&&running){
-      if(t.joinRequest?.name===me())actions.push(`<button type="button" disabled>Demande envoyée…</button>`);
-      else if(seats.length<MAX_PLAYERS)actions.push(`<button type="button" class="bpt-ol-primary" data-ol-join-req>Demander à rejoindre</button>`);
+      if((rootOf(t)||t).joinRequest?.name===me())actions.push(`<button type="button" disabled>Demande envoyée…</button>`);
+      else if(joinTarget(t))actions.push(`<button type="button" class="bpt-ol-primary" data-ol-join-req>Demander à rejoindre</button>`);
     }
     if(spectator)actions.push(`<button type="button" data-ol-quit>Quitter</button>`);
     // Barre d'actions du joueur dont c'est le tour, en deux temps :
@@ -1507,7 +1559,7 @@
       :"";
     const awayNote=mine&&running&&t.seats?.[mine.i]?.away?`<div class="bpt-ol-req is-away"><span><b>Vous êtes absent</b> · vos mains sont jouées automatiquement (check ou couché), les blindes continuent</span><button type="button" class="is-ok" data-ol-back-in>Revenir</button></div>`:"";
     const tourNote=isMulti(t)&&t.status!=="waiting"?tourStripHtml(t):"";
-    const specNote=tourNote+awayNote+(spectator?`<div class="bpt-ol-note is-spectator">👁 Mode spectateur · vous ne jouez pas cette partie${t.joinRefused?.name===me()?" · demande refusée":""}</div>`:"")+requestsHtml(t,isHost,mine);
+    const specNote=tourNote+awayNote+(spectator?`<div class="bpt-ol-note is-spectator">👁 Mode spectateur · vous ne jouez pas cette partie${(rootOf(t)||t).joinRefused?.name===me()?" · demande refusée":""}</div>`:"")+requestsHtml(t,isHost,mine);
     const last=t.pausedAt&&t.breakUntil?`<div class="bpt-ol-note is-break">☕ Pause · reprise dans <span data-ol-break-left>${clock((Number(t.breakUntil)-srvNow())/1000)}</span></div>`:h&&!infoBar&&h?.last?.txt?`<div class="bpt-ol-note">${esc(h.last.txt)}${done&&running?` · main suivante dans <span data-ol-next-in>${Math.max(1,Math.ceil((nextHandMs(h)-(srvNow()-Number(h.at||0)))/1000))}</span> s`:""}</div>`:"";
     // Tapis moyen des joueurs encore en jeu (jetons misés dans la main en cours compris), en grosses blindes du niveau.
     const alive=seatsOf(t).filter(s=>!t.out?.[K(s.i)]),chips=alive.reduce((a,s)=>a+(Number(s.stack)||0),0)+(h&&!done?Object.values(h.contrib||{}).reduce((a,x)=>a+(Number(x)||0),0):0);
