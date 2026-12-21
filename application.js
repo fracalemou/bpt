@@ -1473,7 +1473,7 @@ function renderCareerRatioSummary(){
   const holder=document.getElementById('careerRatioSummary');
   if(!holder)return;
   if(!isAllSeasons()){holder.hidden=true;holder.innerHTML='';return;}
-  holder.hidden=rankingMode==='bets';
+  holder.hidden=rankingMode!=='points';
   const rows=[...ranking()].sort((a,b)=>Number(b.points||0)-Number(a.points||0));
   const leader=rows[0];
   const bestWin=[...rows].filter(r=>r.gamesCount>=5).sort((a,b)=>Number(b.winRate||0)-Number(a.winRate||0)||Number(b.wins||0)-Number(a.wins||0))[0];
@@ -3837,18 +3837,22 @@ function updateSeasonContextTitles(){
 
 let rankingMode='points';
 function setRankingMode(mode){
-  rankingMode=mode==='bets'?'bets':'points';
-  const points=document.getElementById('rankingPointsContent'),bets=document.getElementById('bptBettingRankingPanel');
-  if(points)points.hidden=rankingMode==='bets';
+  // 10.4.197 : 3e classement « Entraînement » (bonnes décisions, bpt-ecole.js), tous temps confondus.
+  rankingMode=mode==='bets'||mode==='ecole'?mode:'points';
+  const points=document.getElementById('rankingPointsContent'),bets=document.getElementById('bptBettingRankingPanel'),ecole=document.getElementById('ecoleRankingPanel');
+  if(points)points.hidden=rankingMode!=='points';
   if(bets)bets.hidden=rankingMode!=='bets';
+  if(ecole)ecole.hidden=rankingMode!=='ecole';
   const career=document.getElementById('careerRatioSummary');
-  if(career)career.hidden=rankingMode==='bets'||!isAllSeasons();
+  if(career)career.hidden=rankingMode!=='points'||!isAllSeasons();
   const race=document.getElementById('rankingRaceBlock');
-  if(race)race.hidden=rankingMode==='bets';
+  if(race)race.hidden=rankingMode!=='points';
   if(rankingMode==='points')renderRankingRace();
   document.getElementById('rankingPointsModeBtn')?.classList.toggle('active',rankingMode==='points');
   document.getElementById('rankingBetsModeBtn')?.classList.toggle('active',rankingMode==='bets');
+  document.getElementById('rankingEcoleModeBtn')?.classList.toggle('active',rankingMode==='ecole');
   if(rankingMode==='bets')renderBettingRanking();
+  if(rankingMode==='ecole'&&ecole)window.bptEcole?.renderBoard?.(ecole);
 }
 
 function bettingLedgerRebuildPlayers(root){

@@ -11,6 +11,7 @@
     settings:'<circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>',
     agenda:'<rect x="3.5" y="5" width="17" height="15.5" rx="2"/><path d="M3.5 9.5h17M8 3v4M16 3v4"/>',
     seasons:'<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>',
+    ecole:'<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r="1.2" fill="currentColor"/>',
     more:'<path d="M4 6.5h16M4 12h16M4 17.5h16"/>'
   };
   const svg = key => ICONS[key] ? `<svg class="bpt-ico" viewBox="0 0 24 24" aria-hidden="true">${ICONS[key]}</svg>` : '';
@@ -20,7 +21,8 @@
     dashboard:'Accueil',
     live3:'Live',
     latestgame:'Parties',
-    ranking:'Classements',
+    ranking:'Championnat',
+    ecole:"S'entraîner",
     agenda:'Agenda',
     records:'Records & accomplissements',
     seasons:'Saisons',
@@ -31,7 +33,8 @@
     dashboard:'Accueil',
     live3:'Live',
     latestgame:'Parties',
-    ranking:'Classement',
+    ranking:'Championnat',
+    ecole:"S'entraîner",
     records:'Records',
     seasons:'Saisons',
     profile:'Profil',
@@ -142,4 +145,21 @@
   window.addEventListener("resize",()=>{
     if(!mobileMode())closeMenu();
   });
+
+  // 10.4.197 : Championnat = Classement + Parties (sélecteur en haut des deux vues) ; S'entraîner a son propre onglet.
+  // Le bouton Championnat reste allumé sur Parties ; Classement passe par son bouton (saison courante).
+  const NAV_OF={latestgame:'ranking'};
+  function syncSeg(){
+    const id=document.querySelector('.view.active')?.id||'';
+    document.querySelectorAll('[data-seg-view]').forEach(b=>{const on=b.dataset.segView===id;b.classList.toggle('is-on',on);b.setAttribute('aria-selected',on?'true':'false');});
+    const nav=NAV_OF[id];if(nav)document.querySelectorAll('nav#nav button[data-view]').forEach(b=>b.classList.toggle('active',b.dataset.view===nav));
+  }
+  document.addEventListener('click',e=>{
+    const b=e.target?.closest?.('[data-seg-view]');if(!b)return;
+    const view=b.dataset.segView,native=document.querySelector(`nav#nav button[data-view="${view}"]`);
+    if(native)native.click();else if(typeof window.showView==='function')window.showView(view);
+    window.scrollTo({top:0});
+  });
+  function watchViews(){const mo=new MutationObserver(syncSeg);document.querySelectorAll('.view').forEach(v=>mo.observe(v,{attributes:true,attributeFilter:['class']}));syncSeg();}
+  if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',watchViews);else watchViews();
 })();
