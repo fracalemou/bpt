@@ -597,9 +597,9 @@
     return make(k==="all"?"call":k,seedOf?seedOf(99):newSeed(),lvl,noQuiz);
   }
   // Défi du jour : 5 situations, une de chaque famille, les mêmes pour tout le club (graine = date). Un seul essai.
-  // 10.4.200 — défis rattrapables : le défi du jour et ceux des 5 jours précédents (pas avant le lancement, le 21/12/2026)
+  // 10.4.200 — défis rattrapables : le défi du jour et ceux des 7 jours précédents (10.4.208) (pas avant le lancement, le 21/12/2026)
   // restent jouables, un seul essai chacun ; le résultat est rangé à la date du défi.
-  const DEFI_START="2026-12-22",DEFI_LATE=5;   // 10.4.207 : défis remis à zéro, nouvelle formule dès le 22/12
+  const DEFI_START="2026-12-22",DEFI_LATE=7;   // 10.4.207 : défis remis à zéro, nouvelle formule dès le 22/12
   const dayStr=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
   const defiDays=()=>{const out=[],d=new Date();for(let k=0;k<=DEFI_LATE;k++){const x=new Date(d.getFullYear(),d.getMonth(),d.getDate()-k),s=dayStr(x);if(s>=DEFI_START)out.push(s);}return out;};
   const dayLabel=s=>{const [y,m,d]=s.split("-").map(Number);return new Date(y,m-1,d).toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"short"});};
@@ -662,7 +662,7 @@
     const dots=Array.from({length:DEFI_N},(_x,i)=>`<span class="${i<ds.i?"is-done":""}"></span>`).join("");
     const dateL=new Date().toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"short"});
     const defi=`<section class="bpt-ec-sec bpt-ec-defi"><div class="bpt-ec-sh"><h2>Défi du jour</h2><span>${esc(dateL)}</span></div>
-      <p>${DEFI_N} situations de familles différentes, <b>les mêmes pour tout le club</b>. Un seul essai ; un défi manqué se rattrape pendant 5 jours.</p>
+      <p>${DEFI_N} décisions, du préflop à la rivière, <b>les mêmes pour tout le club</b>. Un seul essai ; un défi manqué se rattrape pendant ${DEFI_LATE} jours.</p>
       <div class="bpt-ec-dots" aria-label="Progression : ${ds.i} sur ${DEFI_N}">${dots}</div>
       ${ds.done?`<p class="bpt-ec-defi-done">Défi relevé : <b>${ds.good} / ${DEFI_N}</b>. Rendez-vous demain.</p>`
         :`<button type="button" class="bpt-ec-cta" data-ec-defi="${today()}">${ds.i?`Reprendre le défi (${ds.i} / ${DEFI_N})`:"Relever le défi"}</button>`}
