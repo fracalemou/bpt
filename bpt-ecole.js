@@ -1,4 +1,4 @@
-/* BPT 10.4.197 — Entraînement : mises en situation de tournoi (Salon en ligne › « S'entraîner »).
+/* BPT 10.4.197-198 — Entraînement : mises en situation de tournoi (Salon en ligne › « S'entraîner »).
    Pour des joueurs confirmés : pas de règles, des décisions à prendre, corrigées par le calcul.
    Trois familles, toutes tirées au hasard et jugées en jetons (sans ante, sans tenir compte des places payées) :
    - « Tapis ou couché » : tapis court (5 à 15 BB), tout le monde s'est couché avant vous ;
@@ -70,6 +70,21 @@
     }
     return win/N;
   }
+  // Contre plusieurs adversaires (une main tirée dans chaque fourchette) : part du pot gagnée en moyenne.
+  function equityMulti(hero,ranges,N){
+    let win=0,n=0;
+    for(let it=0;it<N;it++){
+      const used=new Set(hero),hands=[];let ok=true;
+      for(const r of ranges){let h=null;for(let t=0;t<30&&!h;t++){const c=r[Math.floor(R()*r.length)];if(!used.has(c[0])&&!used.has(c[1]))h=c;}
+        if(!h){ok=false;break;}used.add(h[0]);used.add(h[1]);hands.push(h);}
+      if(!ok)continue;
+      const run=[];while(run.length<5){const c=DECK[Math.floor(R()*52)];if(!used.has(c)){used.add(c);run.push(c);}}
+      const me=ev7([...hero,...run]);let best=true,ties=0;
+      for(const h of hands){const d=cmp(me,ev7([...h,...run]));if(d<0){best=false;break;}if(d===0)ties++;}
+      n++;if(best)win+=1/(1+ties);
+    }
+    return n?win/n:0;
+  }
   async function ensureRanking(onProgress){
     if(ranking)return ranking;
     try{const v=JSON.parse(localStorage.getItem(RANK_KEY)||"null");if(Array.isArray(v)&&v.length===169){ranking=v;return ranking;}}catch(_e){}
@@ -96,6 +111,27 @@
   const POS=[{k:"UTG",l:"premier de parole (UTG)",behind:8},{k:"MP",l:"en milieu de table",behind:6},{k:"HJ",l:"au hijack",behind:4},
     {k:"CO",l:"au cut-off",behind:3},{k:"BTN",l:"au bouton",behind:2},{k:"SB",l:"à la petite blinde",behind:1}];
   const dealHero=()=>{const a=pick(DECK);let b;do b=pick(DECK);while(b===a);return [a,b];};
+  /* Table vue de dessus (10.4.198) : 9 places dans l'ordre de parole avant le flop, bouton « D », blindes et mises devant
+     les joueurs. Avant vous : couchés ; après vous : à parler (pour un tirage, seuls vous et l'adversaire restent). */
+  const SEATS=["UTG","UTG1","MP","LJ","HJ","CO","BTN","SB","BB"];
+  function tableOf(heroK,{openK=null,openBet=0,allin=false,pot=1.5,post=false,board=[],bets=null}={}){
+    const hi=SEATS.indexOf(heroK),B=bets||(openK?{[openK]:{bet:openBet,allin,act:allin?"tapis":post?"mise":"relance"}}:{});
+    const seats=SEATS.map((k,i)=>{
+      let st,bet=0,act="";
+      if(k===heroK){st="hero";if(!post)bet=k==="SB"?0.5:k==="BB"?1:0;}
+      else if(B[k]){st="bet";bet=B[k].bet;act=B[k].act;}
+      else{st=post||i<hi?"fold":"wait";if(st==="wait"&&!post)bet=k==="SB"?0.5:k==="BB"?1:0;}
+      return {k,st,bet,act,allin:!!B[k]?.allin};
+    });
+    return {heroK,seats,pot,board,post};
+  }
+  const fr10=p=>{const n=Math.round(p*10);return n<=0?"presque jamais":n>=10?"presque à chaque fois":`${n} fois sur 10`;};
+  function posLine(k){
+    if(k==="BTN")return "Vous êtes au bouton : après le flop, vous parlerez en dernier.";
+    if(k==="SB")return "Vous êtes petite blinde, juste après le bouton : après le flop, vous parlerez en premier.";
+    if(k==="BB")return "Vous êtes grosse blinde, deux places après le bouton.";
+    const d=SEATS.indexOf("BTN")-SEATS.indexOf(k);return `Vous êtes ${d} place${d>1?"s":""} avant le bouton.`;
+  }
 
   // Tapis ou couché. Adversaires : chacun suit avec ses c % meilleures mains ; suivi par un seul joueur qui couvre.
   function genPush(){
@@ -104,7 +140,11 @@
     const pFold=Math.pow(1-c/100,pos.behind),sb=pos.k==="SB";
     const evFold=sb?-0.5:0,steal=sb?1:1.5,potCalled=sb?2*S:2*S+0.5;
     const evPush=pFold*steal+(1-pFold)*(eq*potCalled-S);
-    return {kind:"push",title:"Tapis ou couché",hero,board:[],
+    return {kind:"push",title:"Tapis ou couché",hero,board:[],table:tableOf(pos.k,{pot:1.5}),
+      simple:[`${pos.behind>1?`${pos.behind} joueurs parlent après vous`:"Seule la grosse blinde parle après vous"} : ils se couchent tous ${fr10(pFold)}, et vous ramassez les blindes sans montrer vos cartes.`,
+        `Quand quelqu'un suit, c'est avec une bonne main : la vôtre gagne alors ${fr10(eq)}.`,
+        evPush>evFold?`Au total, le tapis rapporte plus que se coucher : ${pFold>=0.5?"les blindes ramassées couvrent largement les fois où vous êtes suivi":"même suivie, votre main tient la route"}.`
+          :`Au total, le tapis coûte trop cher : vous êtes suivi trop souvent, et votre main gagne trop peu dans ce cas.`],
       text:`Vous êtes ${pos.l} avec <b>${S} BB</b>. Tout le monde s'est couché avant vous${pos.behind>1?` ; ${pos.behind} joueurs parlent après vous`:" ; seule la grosse blinde parle après vous"}.`,
       pot:`Pot : 1,5 BB (blindes)`,
       options:[{id:"fold",l:"Se coucher",ev:evFold},{id:"push",l:`Tapis · ${S} BB`,ev:evPush}],
@@ -131,7 +171,10 @@
     const r=topRange(r0),eq=equityVs(hero,[],r.combos,3000);
     const sbV=pos.k==="SB",total=sbV?2*V:2*V+0.5,toCall=V-1,need=toCall/total;
     const evCall=eq*total-toCall;
-    return {kind:"call",title:"Suivre un tapis",hero,board:[],
+    return {kind:"call",title:"Suivre un tapis",hero,board:[],table:tableOf("BB",{openK:pos.k,openBet:V,allin:true,pot:total-toCall}),
+      simple:[`${pos.k==="SB"?"De petite blinde":pos.k==="BTN"?"Du bouton":pos.k==="UTG"?"En premier de parole":"Depuis sa place"}, avec ${V} BB, il fait tapis avec environ ${r0} % de ses mains${r0>=30?" : beaucoup de mains moyennes":r0<=14?" : surtout de bonnes mains":""}.`,
+        `Votre grosse blinde est déjà au milieu : il vous reste ${fmt(toCall)} BB à payer pour un pot de ${fmt(total)} BB. Suivre est rentable si vous gagnez plus de ${pct(need)} du temps.`,
+        `Contre ses mains, la vôtre gagne ${pct(eq)} du temps : ${eq>=need?"c'est assez, il faut suivre":"ce n'est pas assez, il faut se coucher"}.`],
       text:`Vous êtes <b>grosse blinde</b> et vous couvrez. Un adversaire ${pos.l.replace("à la petite blinde","de petite blinde").replace(/^au /,"au ").replace("premier de parole (UTG)","premier de parole")} fait <b>tapis ${V} BB</b>, les autres se couchent.`,
       pot:`À suivre : ${fmt(toCall)} BB · pot final ${fmt(total)} BB`,
       options:[{id:"fold",l:"Se coucher",ev:0},{id:"call",l:`Suivre · ${fmt(toCall)} BB`,ev:evCall}],
@@ -170,8 +213,11 @@
       const P=rnd(6,20),B=Math.max(3,Math.round(P*(0.5+R()*1.3)));
       const eq=equityVs(hero,board,vs,3000),total=P+2*B,need=B/total,evCall=eq*total-B;
       const fd=(()=>{const s={};[...hero,...board].forEach(c=>s[c[1]]=(s[c[1]]||0)+1);return Object.entries(s).some(([k,v])=>v===4&&hero.some(c=>c[1]===k));})();
-      const quick=outs*(n===3?4:2);
-      return {kind:"draw",title:"Tirage",hero,board,
+      const quick=outs*(n===3?4:2),vK=pick(["HJ","CO","BTN"]),what=fd?(outs>=12?"couleur ou votre quinte":"couleur"):"quinte";
+      return {kind:"draw",title:"Tirage",hero,board,table:tableOf("BB",{openK:vK,openBet:B,allin:true,pot:P+B,post:true,board}),
+        simple:[`Il a au moins une paire ; vous n'avez encore rien, il faut toucher votre ${what}.`,
+          `${outs} cartes vous font gagner, ${n===3?"avec deux cartes à venir":"avec une seule carte à venir"} : vous gagnez environ ${pct(eq)} du temps.`,
+          `Il faut payer ${B} BB pour un pot de ${fmt(total)} BB : il faudrait gagner au moins ${pct(need)} du temps. ${eq>=need?"Le prix est bon, il faut suivre.":"Le prix est trop élevé, il faut se coucher."}`],
         text:`${n===3?"Flop":"Turn"} · pot <b>${P} BB</b>. Votre adversaire fait <b>tapis ${B} BB</b> ; vous le couvrez et c'est la dernière mise de la main.`,
         pot:`À suivre : ${B} BB · pot final ${fmt(total)} BB`,
         options:[{id:"fold",l:"Se coucher",ev:0},{id:"call",l:`Suivre · ${B} BB`,ev:evCall}],
@@ -206,7 +252,10 @@
     const eq=equityVs(hero,[],cr.combos,3000),ip=!sb,R=realize(eq,ip);
     const pNo=Math.pow(1-d/100,pos.behind),p3=(1-pNo)*t/d,pC=1-pNo-p3,steal=sb?1:1.5,pot=sb?2*o:2*o+0.5;
     const called=eq*R*pot-o,evOpen=pNo*steal+p3*(-o)+pC*called,evFold=-h0;
-    return {kind:"open",title:"Ouvrir",hero,board:[],
+    return {kind:"open",title:"Ouvrir",hero,board:[],table:tableOf(pos.k,{pot:1.5}),
+      simple:[`${pos.behind>1?`${pos.behind} joueurs parlent après vous`:"Seule la grosse blinde parle après vous"} : ils se couchent tous ${fr10(pNo)}, et vous prenez les blindes.`,
+        `Sinon, soit on vous relance et vous jetez votre main (${fr10(p3)}), soit on vous paie (${fr10(pC)}) : votre main gagne alors ${pct(eq)} du temps, ${ip?"et vous parlerez après lui, ce qui aide":"mais vous parlerez en premier, ce qui gêne"}.`,
+        evOpen>evFold?`Au total, ouvrir rapporte plus que se coucher.`:`Au total, ouvrir coûte plus que se coucher : ${pos.behind>=5?"trop de joueurs peuvent se réveiller derrière vous":"votre main joue mal une fois payée"}.`],
       text:`Vous êtes ${pos.l} avec <b>${S} BB</b>. Tout le monde s'est couché avant vous${pos.behind>1?` ; ${pos.behind} joueurs parlent après vous`:" ; seule la grosse blinde parle après vous"}.`,
       pot:`Pot : 1,5 BB (blindes) · ouverture standard ${fmt(o)} BB`,
       options:[{id:"fold",l:"Se coucher",ev:evFold},{id:"open",l:`Relancer · ${fmt(o)} BB`,ev:evOpen}],
@@ -225,7 +274,7 @@
   }
   // Face à une ouverture : ses mains d'ouverture selon sa position ; face à une relance il continue avec son meilleur tiers.
   const OPEN_R={UTG:12,MP:15,HJ:19,CO:26,BTN:40,SB:45},ORDER=["UTG","MP","HJ","CO","BTN","SB","BB"];
-  const LBL={UTG:"premier de parole",MP:"en milieu de table",HJ:"au hijack",CO:"au cut-off",BTN:"au bouton",SB:"de petite blinde",BB:"de grosse blinde"};
+  const LBL={UTG:"premier de parole",UTG1:"juste après le premier de parole",MP:"en milieu de table",LJ:"en milieu de table",HJ:"au hijack",CO:"au cut-off",BTN:"au bouton",SB:"de petite blinde",BB:"de grosse blinde"};
   function genVsOpen(q={}){
     const hk=q.hk||pick(["HJ","CO","BTN","SB","BB","BB"]),vk=q.vk||pick(ORDER.slice(0,ORDER.indexOf(hk)).filter(k=>k!=="BB"));
     const hero=q.hero||dealHero(),S=q.S||rnd(15,50),o=vk==="SB"?3:2.2,r0=OPEN_R[vk],vr=topRange(r0);
@@ -243,8 +292,13 @@
     const lab=o=>o.l.split(" ·")[0];
     const opts=[{id:"fold",l:"Se coucher",ev:evFold},{id:"call",l:`Suivre · ${fmt(o-h0)} BB`,ev:evCall},{id:"raise",l:shove?`Tapis · ${S} BB`:`Relancer · ${fmt(b)} BB`,ev:evRaise}];
     const bestOpt=opts.slice().sort((x,y)=>y.ev-x.ev)[0];
-    return {kind:"vsopen",title:"Face à une relance",hero,board:[],
-      text:`Un adversaire ${LBL[vk]} ouvre à <b>${fmt(o)} BB</b>. Vous êtes ${hk==="BB"?"<b>grosse blinde</b>":hk==="SB"?"<b>petite blinde</b>":LBL[hk]} avec <b>${S} BB</b> (vous le couvrez)${hk==="BB"?"":" ; les joueurs restants se couchent"}.`,
+    return {kind:"vsopen",title:"Face à une relance",hero,board:[],table:tableOf(hk,{openK:vk,openBet:o,pot:potB}),
+      simple:[`Il ouvre ${LBL[vk]} : depuis là, il joue environ ${r0} % de ses mains${r0>=35?", donc beaucoup de mains moyennes":r0<=15?", donc surtout de bonnes mains":""}.`,
+        `Si vous suivez, votre main gagne ${pct(eqC)} du temps contre ce qu'il joue, ${ip?"et vous parlerez après lui":"mais vous parlerez en premier"}.`,
+        shove?`Si vous faites tapis, il se couche ${fr10(pF)} ; quand il paie, c'est avec ses meilleures mains, et la vôtre gagne alors ${pct(eqR)} du temps.`
+          :`Si vous relancez, il se couche ${fr10(pF)} ; sinon il garde ses meilleures mains (la vôtre gagne alors ${pct(eqR)} du temps) et vous sur-relance parfois.`,
+        bestOpt.id==="fold"?`Ici, ni suivre ni ${shove?"faire tapis":"relancer"} ne fait mieux que se coucher.`:bestOpt.id==="call"?`Suivre est le meilleur choix : votre main gagne assez souvent sans qu'il faille le faire coucher.`:`${shove?"Le tapis":"Relancer"} est le meilleur choix : ${pF>=0.6&&eqR<0.45?"il se couche assez souvent pour que ça paie":"votre main domine celles avec lesquelles il continue"}.`],
+      text:`Un adversaire ${LBL[vk]} ouvre à <b>${fmt(o)} BB</b>. Vous êtes ${hk==="BB"?"<b>grosse blinde</b>":hk==="SB"?"<b>petite blinde</b>":LBL[hk]} avec <b>${S} BB</b> (vous le couvrez)${hk==="BB"?"":" ; on suppose que les joueurs suivants se couchent"}.`,
       pot:`Pot : ${fmt(potB)} BB${h0?` (dont votre blinde de ${fmt(h0)})`:""}`,
       options:opts,
       why:(best)=>best==="fold"?`Ni suivre (${sgn(evCall)}) ni ${shove?"le tapis":"relancer"} (${sgn(evRaise)}) ne font mieux que se coucher (${sgn(evFold)}).`
@@ -265,10 +319,52 @@
       hyp:`Il ouvre avec ses ${r0} % meilleures mains. Si vous suivez, les autres se couchent et vos chances sont réalisées à ${ip?"90":"75"} % environ. ${shove?"Sur votre tapis, il paie avec le meilleur 40 % de sa fourchette.":"Sur votre relance, il se couche 55 % du temps, sur-relance à tapis avec le meilleur 15 % de sa fourchette et paie avec les 30 % suivants."} Sans ante, en jetons.`};
   }
 
+  // Plusieurs mises (10.4.198) : une relance, un ou deux joueurs qui suivent ; vous : se coucher, suivre ou relancer.
+  // Ceux qui ont seulement suivi ont rarement une très grosse main. Relance : l'ouvreur se couche 55 % du temps, chaque
+  // suiveur 75 % ; sinon un seul continue, avec une main forte (le meilleur tiers des mains d'ouverture).
+  function genMulti(q={}){
+    const hk=q.hk||pick(["CO","BTN","SB","BB","BB"]),hi=SEATS.indexOf(hk);
+    const openers=["UTG","MP","HJ","CO"].filter(k=>hi-SEATS.indexOf(k)>=2),vk=q.vk||pick(openers);
+    const between=SEATS.slice(SEATS.indexOf(vk)+1,hi),nc=q.nc||Math.min(between.length,R()<0.6?1:2);
+    const callers=between.slice().sort(()=>R()-0.5).slice(0,nc).sort((a,b)=>SEATS.indexOf(a)-SEATS.indexOf(b));
+    const hero=q.hero||dealHero(),S=q.S||rnd(18,50),o=2.2,r0=OPEN_R[vk];
+    const h0=hk==="BB"?1:hk==="SB"?0.5:0,ip=!(hk==="SB"||hk==="BB"),blinds=1.5;
+    const potB=o*(1+nc)+blinds,dead=potB-h0;
+    const vr=topRange(r0).combos,cr=callers.map(k=>rangeBetween(3,Math.round((OPEN_R[k]||26)*0.7)).combos);
+    const eqM=equityMulti(hero,[vr,...cr],2000),k=nc+2,Rm=Math.max(0.5,Math.min(1.1,(ip?0.85:0.7)+0.6*(eqM-1/k)));
+    const toCall=o-h0,potCall=potB+toCall,evCall=eqM*Rm*potCall-toCall;
+    const shove=S<=25,b=shove?S:half(3*o+o*nc+(ip?0:o)),pAll=0.55*Math.pow(0.75,nc);
+    const strong=topRange(Math.max(3,r0*0.35)),eqS=equityVs(hero,[],strong.combos,3000);
+    const potR=shove?2*S+dead-o:2*b+dead-o,Rr=shove?1:realize(eqS,ip),contEv=Math.max(-b,eqS*Rr*potR-b);
+    const evRaise=pAll*(potB-h0)+(1-pAll)*contEv,evFold=-h0;
+    const opts=[{id:"fold",l:"Se coucher",ev:evFold},{id:"call",l:`Suivre · ${fmt(toCall)} BB`,ev:evCall},{id:"raise",l:shove?`Tapis · ${S} BB`:`Relancer · ${fmt(b)} BB`,ev:evRaise}];
+    const bestOpt=opts.slice().sort((x,y)=>y.ev-x.ev)[0];
+    const bets={[vk]:{bet:o,act:"relance"}};callers.forEach(c=>bets[c]={bet:o,act:"suit"});
+    const who=nc===1?`un joueur ${LBL[callers[0]]||"plus loin"} suit`:`deux joueurs suivent`;
+    return {kind:"multi",title:"Plusieurs mises",hero,board:[],table:tableOf(hk,{bets,pot:potB}),
+      text:`Un adversaire ${LBL[vk]} relance à <b>${fmt(o)} BB</b> et ${who}. Vous êtes ${hk==="BB"?"<b>grosse blinde</b>":hk==="SB"?"<b>petite blinde</b>":LBL[hk]} avec <b>${S} BB</b>${hk==="BB"?"":" ; on suppose que les joueurs suivants se couchent"}.`,
+      pot:`Pot : ${fmt(potB)} BB${h0?` (dont votre blinde de ${fmt(h0)})`:""}`,
+      options:opts,
+      simple:[`Il y a déjà ${fmt(potB)} BB au milieu : une relance et ${nc===1?"un joueur qui suit":"deux joueurs qui suivent"}. Ceux qui ont seulement suivi ont rarement une très grosse main.`,
+        `Si vous suivez, vous jouerez à ${k} : votre main gagne ${pct(eqM)} du temps contre tout ce monde (à ${k}, la part « normale » serait ${pct(1/k)}), ${ip?"et vous parlerez en dernier":"mais vous parlerez en premier"}.`,
+        `Si vous ${shove?"faites tapis":`relancez à ${fmt(b)} BB`}, tout le monde se couche ${fr10(pAll)} et vous ramassez ${fmt(potB-h0)} BB ; sinon, celui qui continue a souvent une très bonne main (la vôtre gagne alors ${pct(eqS)} du temps).`,
+        bestOpt.id==="fold"?`Ici, se coucher est le meilleur choix : trop de monde, et pas assez de chances de les faire tous coucher.`:bestOpt.id==="call"?`Suivre est le meilleur choix : le pot est gros et votre main peut toucher fort, sans risquer davantage.`:`${shove?"Le tapis":"Relancer"} est le meilleur choix : vous ramassez souvent tout ce qui est déjà au milieu.`],
+      why:()=>"",
+      steps:[
+        `<b>Le pot</b> : relance à ${fmt(o)} BB ${LBL[vk]}, ${nc} joueur${nc>1?"s":""} qui sui${nc>1?"vent":"t"} (${callers.map(c=>LBL[c]||c).join(", ")}), plus les blindes → ${fmt(potB)} BB.`,
+        `<b>Suivre</b> (${fmt(toCall)} BB) : ${pct(eqM)} de part du pot à ${k} joueurs, réalisée à ${pct(Rm)} ${ip?"en position":"hors position"} : ${pct(eqM)} × ${pct(Rm)} × ${fmt(potCall)} − ${fmt(toCall)} = <b>${sgn(evCall)}</b>.`,
+        `<b>${shove?"Tapis":`Relancer à ${fmt(b)} BB`}</b> : tous se couchent ${pct(pAll)} (0,55 × 0,75${nc>1?" × 0,75":""}) → +${fmt(potB-h0)} BB. Sinon un seul continue avec ${esc(rangeLabel(strong))} : vous avez ${pct(eqS)} → ${sgn(contEv)}. Total : <b>${sgn(evRaise)}</b>.`,
+        `<b>Bilan</b> : se coucher ${sgn(evFold)}, suivre ${sgn(evCall)}, ${shove?"tapis":"relancer"} ${sgn(evRaise)}.`],
+      tip:bestOpt.id==="raise"?`Plus il y a d'argent au milieu, plus une grosse relance rapporte quand tout le monde se couche : les joueurs qui ont seulement suivi lâchent souvent.`
+        :bestOpt.id==="call"?`À plusieurs, ce qui compte, c'est de pouvoir toucher fort (paires, cartes assorties) : on suit pour voir le flop à bon prix.`
+        :`À plusieurs, une main « moyenne » (As faible, deux figures dépareillées) gagne rarement : elle est souvent dominée.`,
+      hyp:`Ouvreur : ses ${r0} % meilleures mains ; suiveurs : mains moyennes (sans les très grosses, qu'ils auraient relancées). Relance : l'ouvreur se couche 55 % du temps, chaque suiveur 75 % ; sinon un seul continue avec une main forte. Sans ante, en jetons.`};
+  }
+
   /* ---------- Session ---------- */
-  const KINDS=[["open","Ouvrir"],["vsopen","Face à une relance"],["push","Tapis ou couché"],["call","Suivre un tapis"],["draw","Tirages"]];
+  const KINDS=[["open","Ouvrir"],["vsopen","Face à une relance"],["multi","Plusieurs mises"],["push","Tapis ou couché"],["call","Suivre un tapis"],["draw","Tirages"]];
   const KLABEL=Object.fromEntries([["all","Tout mélanger"],...KINDS]);
-  const GEN={open:genOpen,vsopen:genVsOpen,push:genPush,call:genCall,draw:genDraw};
+  const GEN={open:genOpen,vsopen:genVsOpen,multi:genMulti,push:genPush,call:genCall,draw:genDraw};
   // Meilleure option, deuxième, et verdict : un choix à moins de MARGIN du meilleur compte comme bon (décision limite).
   function verdict(s,id){
     const by=s.options.slice().sort((a,b)=>b.ev-a.ev),best=by[0],second=by[1],mine=s.options.find(o=>o.id===id)||best;
@@ -323,6 +419,19 @@
   /* ---------- Affichage ---------- */
   const card=c=>`<span class="bpt-card${"hd".includes(c[1])?" is-red":""}"><b>${c[0]==="T"?"10":c[0]}</b><i>${SUIT[c[1]]}</i></span>`;
   const fn=n=>esc(String(n).split(" ")[0]);
+  const ROLE={BTN:"Bouton",SB:"P. blinde",BB:"G. blinde"};
+  function tableHtml(t,heroCards){
+    const hi=SEATS.indexOf(t.heroK),N=SEATS.length,at=(i,r)=>{const a=Math.PI/2+((i-hi+N)%N)*2*Math.PI/N;return `left:${(50+r*Math.cos(a)).toFixed(1)}%;top:${(50+r*0.92*Math.sin(a)).toFixed(1)}%`;};
+    const seats=t.seats.map((x,i)=>{
+      const role=x.st==="hero"?"Vous":ROLE[x.k]||"",state=x.st==="fold"?"couché":x.st==="wait"?"à parler":x.act||"";
+      return `<div class="bpt-ec-seat is-${x.st}" style="${at(i,43)}">${x.st==="hero"&&heroCards?`<span class="bpt-ec-hcards">${heroCards.map(card).join("")}</span>`:`<span class="is-av">${x.st==="hero"?"★":""}</span>`}${role?`<b>${role}</b>`:""}${state?`<small>${state}</small>`:""}</div>`
+        +(x.bet?`<span class="bpt-ec-chip${x.allin?" is-allin":""}" style="${at(i,x.st==="hero"&&heroCards?17:26)}">${x.allin?"Tapis ":""}${fmt(x.bet)}</span>`:"");
+    }).join("");
+    const b=SEATS.indexOf("BTN"),a=Math.PI/2+((b-hi+N)%N)*2*Math.PI/N+0.3;
+    const dealer=`<span class="bpt-ec-dealer" style="left:${(50+33*Math.cos(a)).toFixed(1)}%;top:${(50+33*0.86*Math.sin(a)).toFixed(1)}%">D</span>`;
+    return `<div class="bpt-ec-table" role="img" aria-label="Table : ${esc(posLine(t.heroK))}"><div class="bpt-ec-felt"></div>${seats}${dealer}
+      <div class="bpt-ec-center">${t.board.length?`<div class="bpt-ec-mini">${t.board.map(card).join("")}</div>`:""}<span>Pot ${fmt(t.pot)} BB</span></div></div>`;
+  }
   const rate=x=>x.good/x.n;
   const rankedOf=b=>b.filter(x=>x.n>=MIN_RANKED).sort((a,c)=>rate(c)-rate(a)||c.n-a.n);
   function hubHtml(){
@@ -331,7 +440,7 @@
     const dots=Array.from({length:DEFI_N},(_x,i)=>`<span class="${i<ds.i?"is-done":""}"></span>`).join("");
     const dateL=new Date().toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"short"});
     const defi=`<section class="bpt-ec-sec bpt-ec-defi"><div class="bpt-ec-sh"><h2>Défi du jour</h2><span>${esc(dateL)}</span></div>
-      <p>${DEFI_N} situations, une de chaque famille, <b>les mêmes pour tout le club</b>. Un seul essai par jour.</p>
+      <p>${DEFI_N} situations de familles différentes, <b>les mêmes pour tout le club</b>. Un seul essai par jour.</p>
       <div class="bpt-ec-dots" aria-label="Progression : ${ds.i} sur ${DEFI_N}">${dots}</div>
       ${ds.done?`<p class="bpt-ec-defi-done">Défi relevé : <b>${ds.good} / ${DEFI_N}</b>. Rendez-vous demain.</p>`
         :`<button type="button" class="bpt-ec-cta" data-ec-defi>${ds.i?`Reprendre le défi (${ds.i} / ${DEFI_N})`:"Relever le défi"}</button>`}
@@ -362,7 +471,7 @@
   function boardHtml(){
     if(!board)return `<p class="bpt-ec-wait">Chargement du classement…</p>`;
     const ranked=rankedOf(board),rookies=board.filter(x=>x.n<MIN_RANKED).sort((a,b)=>b.n-a.n),me=who();
-    const KL={open:"Ouvrir",vsopen:"Face relance",push:"Tapis",call:"Suivre",draw:"Tirage"};
+    const KL={open:"Ouvrir",vsopen:"Face relance",multi:"Plusieurs",push:"Tapis",call:"Suivre",draw:"Tirage"};
     const row=(x,i)=>`<div class="bpt-ec-r${x.name===me?" is-me":""}"><span class="is-pos">${i===null?"":i+1}</span><span class="is-name">${fn(x.name)}<small>${Object.keys(KL).map(k=>{const v=x.kinds?.[k];return v&&v.n?`${KL[k]} ${Math.round(100*v.good/v.n)} %`:"";}).filter(Boolean).join(" · ")}</small></span><b>${Math.round(100*rate(x))} %</b><span>${x.n}</span><span>${x.best?x.best+"/"+SERIES:"—"}</span></div>`;
     return `<div class="bpt-ec-rank"><div class="bpt-ec-r is-head"><span></span><span class="is-name">Joueur</span><span>Score</span><span>Déc.</span><span>Série</span></div>
       ${ranked.length?ranked.map(row).join(""):`<p class="bpt-ec-none">Personne n'a encore ${MIN_RANKED} décisions.</p>`}
@@ -373,29 +482,31 @@
   function playHtml(){
     const s=cur,st=loadStats(),N=total();
     const what=run==="defi"?"Défi du jour":run==="review"?"À revoir":KLABEL[kind];
-    const head=`<div class="bpt-ec-bar-top"><button type="button" class="bpt-ec-back" data-ec-hub>‹ S'entraîner</button><b>${esc(what)}</b></div>`;
+    const sub=s&&(run!=="free"||kind==="all")?` · ${esc(s.title)}`:"";
+    const sc=run==="review"?"":`<span class="bpt-ec-sc">${Math.min(score.n+(answered?0:1),N)}/${N} · ✅ ${score.good} · 🔥 ${score.streak}</span>`;
+    const head=`<div class="bpt-ec-bar-top"><button type="button" class="bpt-ec-back" data-ec-hub aria-label="Retour à S'entraîner">‹</button><b>${run==="free"&&kind==="all"&&s?esc(s.title):esc(what)+sub}</b>${sc}</div>`;
     if(!s)return head+`<p class="bpt-ec-wait" data-ec-wait>Préparation des mains de départ…</p>`;
     const last=answered&&score.n>=N;
     let res="";
     if(answered){
       const {best,second,mine,ok,close,gap}=verdict(s,answered),lb=o=>esc(o.l.split(" ·")[0]);
+      const end=last&&run!=="review"?`<p class="bpt-ec-end">${run==="defi"?"Défi terminé":"Série terminée"} : <b>${score.good} / ${N}</b>${run==="free"&&st.best?` · record ${st.best} / ${SERIES}`:""}</p>`:"";
       const nextL=run==="review"?"Retour à l'entraînement":last?(run==="defi"?"Voir le résultat":"Nouvelle série →"):"Situation suivante →";
       res=`<div class="bpt-ec-res ${close?"is-close":ok?"is-ok":"is-ko"}"><b>${close?"⚖️ Décision limite":ok?"✅ Bonne décision":"❌ À revoir"}</b>
-        <span>${mine!==best&&ok?`« ${lb(mine)} » vaut presque « ${lb(best)} » (écart de ${fmt(gap)} BB).`:close?`« ${lb(best)} » et « ${lb(second)} » se valent (écart de ${fmt(best.ev-second.ev)} BB).`:`Meilleur choix : <b>${lb(best)}</b>${mine!==best?` (votre choix coûte ${fmt(gap)} BB)`:""}.`} ${s.why(best.id)}</span></div>
-        <div class="bpt-ec-evs">${s.options.map(o=>`<div class="${o===best?"is-best":""}"><span>${esc(o.l.split(" ·")[0])}</span><b>${sgn(o.ev)}</b><small>en moyenne</small></div>`).join("")}</div>
-        ${s.steps?`<div class="bpt-ec-why"><b>Pourquoi ?</b><ol>${s.steps.map(x=>`<li>${x}</li>`).join("")}</ol>${s.tip?`<p class="bpt-ec-tip">💡 <b>À retenir</b> : ${s.tip}</p>`:""}</div>`:""}
-        <p class="bpt-ec-hyp">Hypothèses : ${s.hyp}</p>
-        <button type="button" class="bpt-ec-next" data-ec-next>${nextL}</button>`;
+        <span>${mine!==best&&ok?`« ${lb(mine)} » vaut presque « ${lb(best)} » : les deux se défendent.`:close?`« ${lb(best)} » et « ${lb(second)} » se valent : les deux se défendent.`:`Meilleur choix : <b>${lb(best)}</b>${mine!==best?` (votre choix fait perdre ${fmt(gap)} BB en moyenne)`:""}.`}</span></div>
+        ${end}<button type="button" class="bpt-ec-next" data-ec-next>${nextL}</button>
+        <p class="bpt-ec-evh">Gain moyen de chaque choix</p><div class="bpt-ec-evs">${s.options.map(o=>`<div class="${o===best?"is-best":""}"><span>${esc(o.l.split(" ·")[0])}</span><b>${sgn(o.ev)}</b></div>`).join("")}</div>
+        <div class="bpt-ec-why"><b>Pourquoi ?</b><ul>${(s.simple||[]).map(x=>`<li>${x}</li>`).join("")}</ul>${s.tip?`<p class="bpt-ec-tip">💡 <b>À retenir</b> : ${s.tip}</p>`:""}</div>
+`;
     }
-    const end=last&&run!=="review"?`<p class="bpt-ec-end">${run==="defi"?"Défi terminé":"Série terminée"} : <b>${score.good} / ${N}</b>${run==="free"&&st.best?` · record ${st.best} / ${SERIES}`:""}</p>`:"";
-    return head+`<div class="bpt-ec-score"><span>${run==="review"?"Rejouez la situation":`Situation ${Math.min(score.n+(answered?0:1),N)} / ${N}`}</span>${run==="review"?"":`<span>✅ ${score.good}</span><span>🔥 ${score.streak}</span>`}${st.n?`<span title="Toutes vos réponses sur cet appareil">${Math.round(100*st.good/st.n)} % sur ${st.n}</span>`:""}</div>
-      <div class="bpt-ec-sit"><small>${esc(s.title)}</small><p>${s.text}</p>
-        ${s.board.length?`<div class="bpt-ec-board">${s.board.map(card).join("")}</div>`:""}
-        <div class="bpt-ec-hero">${s.hero.map(card).join("")}</div><p class="bpt-ec-pot">${s.pot}</p></div>
-      ${answered?res+end:`<div class="bpt-ec-acts">${s.options.map(o=>`<button type="button" data-ec-ans="${o.id}" class="${o.id==="fold"?"is-fold":"is-go"}">${esc(o.l)}</button>`).join("")}</div>`}`;
+    return head+`<div class="bpt-ec-stage${answered?" is-answered":""}"><div class="bpt-ec-sit has-table">${tableHtml(s.table,s.hero)}
+        ${s.table.post?"":`<p class="bpt-ec-pos">${posLine(s.table.heroK)}</p>`}</div>
+      <div class="bpt-ec-side"><p class="bpt-ec-text">${s.text}</p>
+      ${answered?res:`<div class="bpt-ec-acts">${s.options.map(o=>`<button type="button" data-ec-ans="${o.id}" class="${o.id==="fold"?"is-fold":"is-go"}">${esc(o.l)}</button>`).join("")}</div>`}</div></div>`;
   }
   function draw(){
     if(!root)return;
+    document.body.classList.toggle("bpt-ec-playing",mode==="play"&&!!document.getElementById("ecole")?.classList.contains("active"));
     root.innerHTML=mode==="play"?playHtml():hubHtml();
   }
   function hub(){mode="hub";cur=null;answered=null;draw();board=null;defiBoard=null;
@@ -439,7 +550,7 @@
     if(!root.dataset.ecBound){root.dataset.ecBound="1";root.addEventListener("click",onClick);}
     const view=document.getElementById("ecole");
     if(view&&!view.dataset.ecObs){view.dataset.ecObs="1";let was=false;
-      new MutationObserver(()=>{const on=view.classList.contains("active");if(on&&!was){if(mode==="play"&&cur)draw();else hub();}was=on;}).observe(view,{attributes:true,attributeFilter:["class"]});}
+      new MutationObserver(()=>{const on=view.classList.contains("active");if(on&&!was){if(mode==="play"&&cur)draw();else hub();}if(!on)document.body.classList.remove("bpt-ec-playing");was=on;}).observe(view,{attributes:true,attributeFilter:["class"]});}
   }
   // Le classement complet est rangé avec les autres : Championnat › Classement › « 🎯 Entraînement ».
   async function renderBoard(el){
@@ -458,5 +569,5 @@
   }
   function open(){mount();if(typeof window.showView==="function")window.showView("ecole");}
   if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",()=>{mount();markNew();});else{mount();markNew();}
-  window.bptEcole={open,renderBoard,_test:{ev7,equityVs,ensureRanking,topRange,genPush,genCall,genDraw,genOpen,genVsOpen,verdict,outsOf,make,defiSituation,get ranking(){return ranking;}}};
+  window.bptEcole={open,renderBoard,_test:{ev7,equityVs,ensureRanking,topRange,genPush,genCall,genDraw,genOpen,genVsOpen,verdict,outsOf,make,genMulti,equityMulti,defiSituation,get ranking(){return ranking;}}};
 })();
