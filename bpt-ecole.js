@@ -148,6 +148,7 @@
   const PLC={HJ:"premier de parole",CO:"cut-off",BTN:"bouton",SB:"petite blinde",BB:"grosse blinde"};
   function stacksOf(s,r){
     const n=(a,b)=>a+Math.floor(r()*(b-a+1)),me=S=>({who:"Vous",S,d:depthOf(S)}),vil=(k,S,extra="")=>({who:`Adversaire${k?" · "+PLC[k]:""}`,S,d:depthOf(S),extra});
+    if(s.stk)return [me(s.stk[0]),vil(s.vk||null,s.stk[1])];
     if(s.kind==="push"||s.kind==="open")return [me(s.S),{who:`${s.behind>1?s.behind+" joueurs":"La grosse blinde"} après vous`,note:s.behind>1?"ils vous couvrent":"elle vous couvre"}];
     if(s.kind==="vsopen"||s.kind==="multi"){const v=s.S+n(5,45);return [me(s.S),vil(s.vk,v)];}
     if(s.kind==="call"){const h=s.V+n(5,60);return [me(h),vil(s.vk,s.V,"tapis")];}
@@ -232,7 +233,104 @@
     for(const c of DECK){if(used.has(c))continue;const e=ev7([...hero,...board,c]);if(e[0]===4||e[0]===5||e[0]===8)n++;}
     return n;
   }
+  /* ---------- Bluffs (10.4.202), glissés dans les familles existantes ----------
+     Tirages : bluff à la rivière (tirage manqué, il checke) et semi-bluff au flop (tirage, il checke).
+     Ouvrir : mise de continuation au flop (vous avez ouvert, la grosse blinde a payé, le flop ne vous aide pas).
+     Le profil de l'adversaire change sa fréquence de couchers : prudent ×1,25, équilibré ×1, « paie souvent » ×0,6. */
+  const RNAMES={2:"2",3:"3",4:"4",5:"5",6:"6",7:"7",8:"8",9:"9",10:"10",11:"Valet",12:"Dame",13:"Roi",14:"As"};
+  const PROF=[{k:"prudent",l:"prudent",m:1.25},{k:"eq",l:"équilibré",m:1},{k:"station",l:"qui paie souvent",m:0.6}];
+  const clampF=x=>Math.max(0.05,Math.min(0.9,x));
+  const SIZE_L={0.33:"un tiers du pot",0.5:"la moitié du pot",0.75:"les trois quarts du pot",1:"la taille du pot"};
+  const bluffTip=(prof,best)=>prof.k==="station"?`Ne bluffez pas un joueur qui paie souvent : contre lui, on mise quand on a une main, pas pour le faire coucher.`
+    :prof.k==="prudent"?`Les joueurs prudents lâchent souvent : c'est contre eux que le bluff rapporte le plus.`
+    :best==="check"?`Un bluff doit faire coucher l'adversaire assez souvent : mise ÷ (pot + mise) donne le seuil à dépasser.`
+    :`Pour un bluff, la mise ÷ (pot + mise) donne combien de fois il doit se coucher : ½ pot → 1 fois sur 3, pot → 1 fois sur 2.`;
+  function genRiverBluff(){
+    for(let tries=0;tries<400;tries++){
+      const used=new Set(),take=()=>{let c;do c=pick(DECK);while(used.has(c));used.add(c);return c;};
+      const hero=[take(),take()];if(hero[0][1]!==hero[1][1])continue;
+      const board=Array.from({length:5},take);if(new Set(board.map(c=>c[0])).size<5)continue;
+      const suits={};board.forEach(c=>suits[c[1]]=(suits[c[1]]||0)+1);if(Math.max(...Object.values(suits))>2||suits[hero[0][1]]!==2)continue;
+      if(ev7([...hero,...board])[0]!==0||Math.max(...hero.map(RV))>12)continue;     // couleur manquée, hauteur Dame au plus : peu de chances au showdown
+      const dead=new Set([...hero,...board]),chk=[];
+      for(let i=0;i<52;i++)for(let j=i+1;j<52;j++){const a=DECK[i],b=DECK[j];if(dead.has(a)||dead.has(b))continue;if(ev7([a,b,...board])[0]<=1)chk.push([a,b]);}
+      const eqSD=equityVs(hero,board,chk,1500)||0,prof=pick(PROF),P=rnd(8,24),vk=pick(["HJ","CO","SB","BB"]);
+      const F0={0.5:0.42,0.75:0.48,1:0.54},opts=[{id:"check",l:"Checker",ev:eqSD*P}];
+      const info=[0.5,0.75,1].map(sz=>{const b=half(P*sz),f=clampF(F0[sz]*prof.m),need=b/(P+b);opts.push({id:"b"+Math.round(sz*100),l:`Bluffer ${sz===0.5?"½ pot":sz===0.75?"¾ pot":"pot"} · ${fmt(b)} BB`,ev:f*P-(1-f)*b});return {sz,b,f,need};});
+      const best=opts.slice().sort((a,b)=>b.ev-a.ev)[0],hi=Math.max(...hero.map(RV)),H=rnd(20,70);
+      return {kind:"draw",stk:[H,H+rnd(-10,30)],vk,title:"Bluff à la rivière",hero,board,
+        qs:[["Pour un bluff de ¾ du pot, combien de fois doit-il se coucher pour que ce soit rentable ?",info[1].need],["Pour un bluff de la taille du pot, combien de fois doit-il se coucher pour que ce soit rentable ?",info[2].need],["Si vous checkez, combien de fois gagnez-vous quand même ?",eqSD]],
+        table:tableOf("BTN",{post:true,board,pot:P}),
+        text:`Rivière · pot <b>${P} BB</b>. Votre tirage couleur n'est pas rentré : vous n'avez qu'une hauteur ${RNAMES[hi]}. Votre adversaire, un joueur <b>${prof.l}</b>, checke ; vous parlez en dernier.`,
+        pot:`Pot : ${P} BB`,
+        options:opts,
+        simple:[`En checkant, vous ne gagnez que s'il a encore moins que vous : environ ${fr10(eqSD)}.`,
+          `Un bluff est rentable s'il se couche plus souvent que mise ÷ (pot + mise) : ½ pot → ${pct(info[0].need)}, ¾ pot → ${pct(info[1].need)}, pot → ${pct(info[2].need)}.`,
+          `Un joueur ${prof.l} se couche ici environ ${fr10(info[0].f)} sur ½ pot et ${fr10(info[2].f)} sur une mise pot.`,
+          best.id==="check"?`Le meilleur choix est de checker : il ne se couche pas assez souvent pour que le bluff paie.`:`Le meilleur choix est de ${best.l.split(" ·")[0].toLowerCase()} : il se couche assez souvent pour que le bluff rapporte.`],
+        why:()=>"",steps:[],tip:bluffTip(prof,best.id),
+        hyp:`Quand il checke, il a au plus une paire. Couchers : ½ pot 42 %, ¾ pot 48 %, pot 54 % pour un joueur équilibré (×1,25 prudent, ×0,6 s'il paie souvent). Payé, le bluff perd.`};
+    }
+    return null;
+  }
+  function genSemiBluff(){
+    for(let tries=0;tries<400;tries++){
+      const used=new Set(),take=()=>{let c;do c=pick(DECK);while(used.has(c));used.add(c);return c;};
+      const hero=[take(),take()],board=Array.from({length:3},take);
+      if(new Set(board.map(c=>c[0])).size<3||ev7([...hero,...board])[0]!==0)continue;
+      const outs=outsOf(hero,board);if(outs<8)continue;
+      const top=Math.max(...board.map(RV)),dead=new Set([...hero,...board]),vs=[];
+      for(let i=0;i<52;i++)for(let j=i+1;j<52;j++){const a=DECK[i],b=DECK[j];if(dead.has(a)||dead.has(b))continue;const e=ev7([a,b,...board]);if(e[0]>=1&&(RV(a)===e[1]||RV(b)===e[1]||e[0]>=2))vs.push([a,b]);}
+      if(!vs.length)continue;
+      const eq=equityVs(hero,board,vs,2500)||0,prof=pick(PROF),P=rnd(6,16),vk=pick(["SB","BB"]);
+      const F0={0.5:0.35,0.75:0.42},opts=[{id:"check",l:"Checker",ev:eq*0.8*P}],info=[];
+      for(const sz of [0.5,0.75]){const b=half(P*sz),f=clampF(F0[sz]*prof.m),ev=f*P+(1-f)*(eq*0.9*(P+2*b)-b);info.push({sz,b,f,need:b/(P+b)});opts.push({id:"b"+Math.round(sz*100),l:`Miser ${sz===0.5?"½ pot":"¾ pot"} · ${fmt(b)} BB`,ev});}
+      const best=opts.slice().sort((a,b)=>b.ev-a.ev)[0],H=rnd(25,80);
+      const fd=(()=>{const c={};[...hero,...board].forEach(x=>c[x[1]]=(c[x[1]]||0)+1);return Object.entries(c).some(([k,v])=>v===4&&hero.some(x=>x[1]===k));})();
+      return {kind:"draw",stk:[H,H+rnd(-10,30)],vk,title:"Semi-bluff",hero,board,
+        qs:[["Combien de cartes vous font gagner ?",outs,"n"],["Pour une mise de ½ pot, combien de fois doit-il se coucher pour que la mise rapporte à elle seule ?",info[0].need],["Si on vous paie, combien de fois votre main gagne-t-elle à la fin ?",eq]],
+        table:tableOf("BTN",{post:true,board,pot:P}),
+        text:`Flop · pot <b>${P} BB</b>. Vous avez un tirage ${fd?"couleur":"quinte"} (${outs} cartes vous font gagner). Votre adversaire, un joueur <b>${prof.l}</b>, checke ; vous parlez en dernier.`,
+        pot:`Pot : ${P} BB`,
+        options:opts,
+        simple:[`Miser avec un tirage, c'est un <b>semi-bluff</b> : deux façons de gagner, il se couche tout de suite, ou vous touchez votre ${fd?"couleur":"quinte"}.`,
+          `Un joueur ${prof.l} se couche environ ${fr10(info[0].f)} sur une mise de ½ pot : autant de pots gagnés sans montrer vos cartes.`,
+          `S'il paie, votre main gagne encore ${pct(eq)} du temps avec deux cartes à venir.`,
+          best.id==="check"?`Checker est le meilleur choix : il paie trop souvent, mieux vaut voir la carte suivante gratuitement.`:`${best.l.split(" ·")[0]} est le meilleur choix : la mise rapporte grâce à ses couchers, et votre tirage assure le reste.`],
+        why:()=>"",steps:[],tip:prof.k==="station"?`Contre un joueur qui paie souvent, le semi-bluff perd son premier atout (les couchers) : prenez plutôt la carte gratuite.`:`Un tirage se joue mieux en misant qu'en attendant : on gagne souvent tout de suite, et sinon on peut encore toucher.`,
+        hyp:`Il paie avec au moins une paire. Couchers : ½ pot 35 %, ¾ pot 42 % pour un joueur équilibré (×1,25 prudent, ×0,6 s'il paie souvent). Payé, vos chances sont réalisées à 90 % ; en checkant, à 80 %.`};
+    }
+    return null;
+  }
+  function genCbet(){
+    for(let tries=0;tries<300;tries++){
+      const hk=pick(["CO","BTN"]),o=pick([2.2,2.5]),hr=topRange(OPEN_R[hk]).combos,hero=pick(hr).slice();
+      const used=new Set(hero),take=()=>{let c;do c=pick(DECK);while(used.has(c));used.add(c);return c;};
+      const board=Array.from({length:3},take);if(new Set(board.map(c=>c[0])).size<3)continue;
+      if(ev7([...hero,...board])[0]!==0||outsOf(hero,board)>=8)continue;           // le flop ne vous aide pas
+      const dead=new Set([...hero,...board]),def=rangeBetween(8,45).combos.filter(v=>!dead.has(v[0])&&!dead.has(v[1]));if(!def.length)continue;
+      const hits=def.filter(v=>ev7([...v,...board])[0]>=1||outsOf(v,board)>=8),hr2=hits.length/def.length;if(!hits.length)continue;
+      const prof=pick(PROF),P=2*o+0.5,eqAll=equityVs(hero,board,def,2000)||0,eqC=equityVs(hero,board,hits,2000)||0;
+      const opts=[{id:"check",l:"Checker",ev:eqAll*0.6*P}],info=[];
+      for(const [sz,fm] of [[0.33,0.65],[0.75,0.85]]){const b=half(P*sz)||0.5,f=clampF((1-hr2)*Math.min(0.95,fm*prof.m)),ev=f*P+(1-f)*(eqC*0.85*(P+2*b)-b);info.push({sz,b,f,need:b/(P+b)});opts.push({id:"b"+Math.round(sz*100),l:`Miser ${sz===0.33?"⅓ pot":"¾ pot"} · ${fmt(b)} BB`,ev});}
+      const best=opts.slice().sort((a,b)=>b.ev-a.ev)[0],dry=hr2<0.45,S=rnd(20,80);
+      return {kind:"open",stk:[S,S+rnd(-10,30)],vk:"BB",title:"Mise de continuation",hero,board,
+        qs:[["Sur ce flop, combien de fois la grosse blinde touche-t-elle au moins une paire ou un tirage ?",hr2],["Pour une mise d'un tiers du pot, combien de fois doit-il se coucher pour que la mise rapporte à elle seule ?",info[0].need]],
+        table:tableOf(hk,{post:true,board,pot:P}),
+        text:`Vous avez ouvert à <b>${fmt(o)} BB</b> ${LBL[hk]} et la grosse blinde, un joueur <b>${prof.l}</b>, a payé. Flop · pot <b>${fmt(P)} BB</b> : il ne vous aide pas. La grosse blinde checke ; vous parlez en dernier.`,
+        pot:`Pot : ${fmt(P)} BB`,
+        options:opts,
+        simple:[`Sur ce flop ${dry?"sec":"chargé"}, la grosse blinde touche quelque chose (paire ou tirage) environ ${fr10(hr2)} : ${dry?"le reste du temps, elle n'a rien et lâche souvent":"elle a souvent de quoi payer"}.`,
+          `Une petite mise (⅓ pot, ${fmt(info[0].b)} BB) la fait coucher environ ${fr10(info[0].f)} ; elle n'a besoin de marcher que ${pct(info[0].need)} du temps.`,
+          `Comme vous avez relancé avant le flop, c'est à vous qu'elle prête les grosses mains : c'est la <b>mise de continuation</b>.`,
+          best.id==="check"?(dry?`Checker est le meilleur choix : ${prof.k==="station"?"elle paie trop souvent pour que la mise rapporte":"votre main a déjà de bonnes chances sans miser, inutile de grossir le pot"}.`:`Checker est le meilleur choix : sur ce flop, elle a trop souvent touché.`):`${best.l.split(" ·")[0]} est le meilleur choix : elle lâche assez souvent pour que la mise rapporte.`],
+        why:()=>"",steps:[],tip:dry?`Sur un flop sec (cartes éloignées, couleurs différentes), une petite mise suffit : l'adversaire touche rarement.`:`Sur un flop chargé (cartes proches ou de même couleur), l'adversaire touche souvent : misez moins souvent sans main.`,
+        hyp:`La grosse blinde paie avec ses mains entre les 8 % et 45 % meilleures. Elle continue toujours avec une paire ou un tirage ; sans rien, elle se couche 65 % du temps sur ⅓ pot, 85 % sur ¾ pot. Vos chances sont réalisées à 85 % après une mise, 60 % en checkant (×1,25 prudent, ×0,6 s'il paie souvent).`};
+    }
+    return null;
+  }
   function genDraw(){
+    const vb=R();if(vb<0.4){const b=vb<0.2?genRiverBluff():genSemiBluff();if(b)return b;}
     for(let tries=0;tries<400;tries++){
       const n=R()<0.6?3:4,used=new Set(),take=()=>{let c;do c=pick(DECK);while(used.has(c));used.add(c);return c;};
       const hero=[take(),take()],board=Array.from({length:n},take);
@@ -281,6 +379,7 @@
   // Défense de CHAQUE joueur derrière une ouverture (dont un tiers en relance), plus large contre une ouverture tardive.
   const OPEN_D={HJ:18,CO:21,BTN:26,SB:34};
   function genOpen(q={}){
+    if(!q.pos&&!q.hero&&rnd(1,10)<=3){const c=genCbet();if(c)return c;}   // (R est masqué plus bas dans cette fonction)
     const pos=q.pos?POS.find(x=>x.k===q.pos):pick(POS),hero=q.hero||dealHero(),S=q.S||stackOf(16,100),sb=pos.k==="SB",o=sb?3:S>=36?2.5:2.2,h0=sb?0.5:0,A=q.A??anteOf();
     const d=OPEN_D[pos.k],t=Math.round(d/3),cr=rangeBetween(t,d);
     const eq=equityVs(hero,[],cr.combos,3000),ip=!sb,R=realize(eq,ip);
@@ -721,5 +820,5 @@
   }
   function open(){mount();if(typeof window.showView==="function")window.showView("ecole");}
   if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",()=>{mount();markNew();});else{mount();markNew();}
-  window.bptEcole={open,renderBoard,_test:{ev7,equityVs,ensureRanking,topRange,genPush,genCall,genDraw,genOpen,genVsOpen,verdict,outsOf,make,quizOf,weekText,get level(){return level;},genMulti,equityMulti,defiSituation,get ranking(){return ranking;}}};
+  window.bptEcole={open,renderBoard,_test:{ev7,equityVs,ensureRanking,topRange,genPush,genCall,genDraw,genOpen,genVsOpen,verdict,outsOf,make,quizOf,weekText,genRiverBluff,genSemiBluff,genCbet,get level(){return level;},genMulti,equityMulti,defiSituation,get ranking(){return ranking;}}};
 })();
