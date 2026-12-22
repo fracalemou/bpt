@@ -3082,7 +3082,7 @@ function connectionDeviceLabel(){
     const key=name=>encodeURIComponent(String(name||'')).replace(/%/g,'_');
     const bets=betting.bets||{},odds=betting.odds||{},B=window.BPTBetting;
     // 10.4.190 — Pronos sans argent : un prono réussi rapporte autant de points que la cote figée au vote (mises / gains à 0).
-    const ptsOf=(bet,type)=>B?.pronoPoints?B.pronoPoints(bet,type,odds):({winner:3,firstEliminated:2})[type];
+    const ptsOf=(bet,type)=>{const o=B?.oddOf?B.oddOf(bet,type,odds):Number(odds?.[type]?.[String(bet?.[type]||'')])||0;return o>0?Math.round(o*10)/10:({winner:3,firstEliminated:2})[type];}; // 10.4.199 : la cote d'abord, même sans live-betting.js
     await dbx.ref('bpt/bettingLedger').transaction(root=>{
       root=root||{};root.sessions=root.sessions||{};root.players=root.players||{};
       if(root.sessions[session])return root;

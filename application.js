@@ -2426,10 +2426,16 @@ let lastGameSummaryRows=[];
 // 10.4.187 — Pronos sans argent : bon vainqueur 3 pts, bon 1er éliminé 2 pts.
 const BPT_PRONO_POINTS={winner:3,firstEliminated:2}; // 10.4.190 : barème des anciens pronos sans cote ; désormais points = cote
 const bptFmtPts=v=>(Math.round(Number(v)*10)/10).toLocaleString('fr-FR',{maximumFractionDigits:1});
-function bptPronoRowPoints(row){
-  if(Number.isFinite(Number(row?.points))&&row?.points!==undefined&&row?.points!==null)return Number(row.points);
+// 10.4.199 — un prono réussi vaut toujours sa cote enregistrée : les points figés à 3 / 2 par un appareil resté sur une
+// ancienne version (cas de la partie 12 du 18/12) sont recalculés à l'affichage. Les anciens paris avec mise (avant les pronos)
+// gardent leur barème 3 / 2.
+function bptPronoRowPoints(row,session){
   const hit=row?.hit!==undefined?!!row.hit:(String(row?.pick||'')!==''&&String(row?.pick)===String(row?.actual||''));
-  return hit?(BPT_PRONO_POINTS[row?.type]||0):0;
+  if(!hit)return 0;
+  const odd=Number(row?.odds);
+  if(odd>0&&(session?.mode==='pronos'||!session))return Math.round(odd*10)/10;
+  if(Number.isFinite(Number(row?.points))&&row?.points!==undefined&&row?.points!==null&&Number(row.points)>0)return Number(row.points);
+  return BPT_PRONO_POINTS[row?.type]||0;
 }
 function buildLiveBettingRecap(state){
   const betting=state?.betting;if(!betting)return {rows:[],totalPoints:0,hits:0};
@@ -3958,7 +3964,7 @@ async function renderBettingRanking(){
     relevant.forEach(s=>(s.rows||[]).forEach(row=>{
       const name=String(row.player||'').trim();if(!name)return;
       const item=by.get(name)||{name,pronos:0,hits:0,points:0,games:new Set()};
-      const pts=bptPronoRowPoints(row);item.pronos++;item.points=Math.round((item.points+pts)*10)/10;if(pts>0)item.hits++;item.games.add(String(s.session||''));
+      const pts=bptPronoRowPoints(row,s);item.pronos++;item.points=Math.round((item.points+pts)*10)/10;if(pts>0)item.hits++;item.games.add(String(s.session||''));
       by.set(name,item);
     }));
     const rows=[...by.values()].sort((a,b)=>b.points-a.points||b.hits-a.hits||a.pronos-b.pronos||a.name.localeCompare(b.name,'fr'));

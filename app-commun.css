@@ -291,6 +291,11 @@ html.bpt-mobile-device nav#nav button.bpt-nav-new::after{top:0;right:50%;transfo
 @media (min-width:900px){
   .bpt-ec-stage.is-answered .bpt-ec-side{max-height:calc(100vh - 170px);overflow:auto;padding-right:4px}
 }
+.bpt-ec-depth{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:800;margin-right:6px;vertical-align:1px;color:#0b1226;background:#f2c853}
+.bpt-ec-depth.is-short{background:#ff8a7a}
+.bpt-ec-depth.is-deep{background:#7fd6a5}
+.bpt-ec-q{margin:0;font-size:15px;font-weight:800}
+.bpt-ec-acts.is-quiz{grid-template-columns:repeat(2,minmax(0,1fr))}
 .bpt-ec-pos{font-size:13px;color:#f2c853;font-weight:700;margin:2px 0 4px!important}
 .bpt-ec-why ul{margin:6px 0 0;padding-left:18px;display:grid;gap:6px}
 .bpt-ec-calc{margin-top:8px;font-size:13px;opacity:.9}
@@ -326,3 +331,59 @@ html.bpt-mobile-device nav#nav button.bpt-nav-new::after{top:0;right:50%;transfo
 .bpt-ec-r.is-me{color:#f2c853}
 .bpt-ec-rookies{margin:12px 0 2px;font-size:12px;font-weight:700;opacity:.75}
 .bpt-ec-none{opacity:.75;margin:8px 0}
+
+/* 10.4.199 — S'entraîner : situation en carte (sans table), tapis restants de chacun */
+.bpt-ec-flat{display:grid;gap:10px;max-width:760px}
+.bpt-ec-flat .bpt-ec-sit{background:radial-gradient(ellipse at center,#1f6b45 0%,#14492f 100%);border-radius:14px;padding:12px 14px;text-align:center}
+.bpt-ec-flat .bpt-ec-text{margin:0 0 8px;font-size:16px;line-height:1.4;text-align:left}
+.bpt-ec-flat .bpt-ec-pot{margin:6px 0 0;font-weight:700;opacity:.95}
+.bpt-ec-flat .bpt-ec-pos{margin:8px 0 0;font-size:13px;color:#f2c853}
+.bpt-ec-stks{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px}
+.bpt-ec-stk{background:rgba(11,18,38,.55);border:1px solid rgba(255,255,255,.14);border-radius:10px;padding:6px 8px;display:grid;gap:2px;justify-items:center}
+.bpt-ec-stk.is-me{border-color:#f2c853}
+.bpt-ec-stk>span{font-size:12px;opacity:.85}
+.bpt-ec-stk>b{font-size:17px}
+.bpt-ec-stk>b.is-note{font-size:13px;font-weight:700}
+.bpt-ec-stk>.bpt-ec-depth{margin:0;font-style:normal}
+.bpt-ec-flat .bpt-ec-side{display:grid;gap:8px}
+html.bpt-mobile-device .bpt-ec-flat .bpt-ec-text{font-size:15px}
+html.bpt-mobile-device .bpt-ec-flat.is-answered .bpt-ec-text,html.bpt-mobile-device .bpt-ec-flat.is-answered .bpt-ec-pos{display:none}
+html.bpt-mobile-device .bpt-ec-flat.is-answered .bpt-ec-sit{padding:8px 10px}
+html.bpt-mobile-device .bpt-ec-flat.is-answered .bpt-ec-hero .bpt-card{transform:scale(.8)}
+html.bpt-mobile-device .bpt-ec-flat.is-answered .bpt-ec-evh{display:none}
+html.bpt-mobile-device .bpt-ec-flat.is-answered .bpt-ec-evs{grid-template-columns:repeat(auto-fit,minmax(0,1fr));gap:6px}
+html.bpt-mobile-device .bpt-ec-flat.is-answered .bpt-ec-why{font-size:13px;line-height:1.3}
+@media (max-width:899px){
+  .bpt-ec-flat.is-answered .bpt-ec-text,.bpt-ec-flat.is-answered .bpt-ec-pos,.bpt-ec-flat.is-answered .bpt-ec-pot,.bpt-ec-flat.is-answered .bpt-ec-evh{display:none}
+  .bpt-ec-flat.is-answered .bpt-ec-sit{padding:6px 8px;display:flex;align-items:center;gap:8px}
+  .bpt-ec-flat.is-answered .bpt-ec-hero,.bpt-ec-flat.is-answered .bpt-ec-board{margin:0;gap:3px}
+  .bpt-ec .bpt-ec-flat.is-answered .bpt-card{width:28px;height:40px}
+  .bpt-ec .bpt-ec-flat.is-answered .bpt-card b,.bpt-ec .bpt-ec-flat.is-answered .bpt-card i{font-size:13px}
+  .bpt-ec-flat.is-answered .bpt-ec-stks{margin:0;flex:1;gap:5px}
+  .bpt-ec-flat.is-answered .bpt-ec-stk{padding:3px 5px;gap:0}
+  .bpt-ec-flat.is-answered .bpt-ec-stk>span{font-size:10.5px}
+  .bpt-ec-flat.is-answered .bpt-ec-stk>b{font-size:13px}
+  .bpt-ec-flat.is-answered .bpt-ec-stk>.bpt-ec-depth{font-size:10px;padding:0 6px}
+  .bpt-ec-flat.is-answered .bpt-ec-res{padding:7px 10px;font-size:13.5px;display:block}
+  .bpt-ec-flat.is-answered .bpt-ec-res>b{margin-right:6px}
+  .bpt-ec-flat.is-answered .bpt-ec-evs{margin-top:0;gap:5px}
+  .bpt-ec-flat.is-answered .bpt-ec-evs>div{display:flex;justify-content:center;align-items:baseline;gap:5px;padding:4px 2px;border-radius:9px}
+  .bpt-ec-flat.is-answered .bpt-ec-evs span{font-size:11.5px}
+  .bpt-ec-flat.is-answered .bpt-ec-evs b{font-size:13.5px}
+  .bpt-ec-flat.is-answered .bpt-ec-why{margin-top:0;padding:7px 10px;font-size:13px;line-height:1.3}
+  .bpt-ec-flat.is-answered .bpt-ec-why ul{gap:4px}
+  .bpt-ec-flat.is-answered .bpt-ec-tip{margin-top:6px;padding-top:6px}
+  .bpt-ec-flat.is-answered .bpt-ec-next{margin-top:0;min-height:46px}
+  .bpt-ec-flat.is-answered .bpt-ec-side{gap:6px}
+}
+@media (min-width:900px){
+  .bpt-ec-flat{grid-template-columns:minmax(0,1fr) minmax(360px,1fr);max-width:none;align-items:start;gap:16px}
+  .bpt-ec-flat .bpt-ec-sit{position:sticky;top:12px}
+  .bpt-ec-flat .bpt-ec-side{font-size:15.5px}
+  .bpt-ec-flat .bpt-ec-text{font-size:17px}
+  .bpt-ec-flat .bpt-ec-hero .bpt-card{width:62px;height:88px}
+  .bpt-ec-flat .bpt-ec-hero .bpt-card b,.bpt-ec-flat .bpt-ec-hero .bpt-card i{font-size:26px}
+  .bpt-ec-flat .bpt-ec-stk>b{font-size:20px}
+  .bpt-ec-flat .bpt-ec-q{font-size:17px}
+  .bpt-ec-flat .bpt-ec-acts button{min-height:56px;font-size:16px}
+}
