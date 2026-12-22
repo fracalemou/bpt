@@ -387,3 +387,27 @@ html.bpt-mobile-device .bpt-ec-flat.is-answered .bpt-ec-why{font-size:13px;line-
   .bpt-ec-flat .bpt-ec-q{font-size:17px}
   .bpt-ec-flat .bpt-ec-acts button{min-height:56px;font-size:16px}
 }
+
+/* 10.4.200 — défis en retard à rattraper */
+.bpt-ec-late{display:grid;gap:6px;margin-top:10px;padding:10px;border-radius:12px;background:rgba(242,200,83,.08);border:1px solid rgba(242,200,83,.35)}
+.bpt-ec-late>b{color:#f2c853}
+.bpt-ec-late>small{opacity:.8;margin-top:-4px}
+.bpt-ec-late>button{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:9px 12px;border-radius:10px;background:rgba(11,18,38,.6)!important;border:1px solid rgba(255,255,255,.14)!important;color:inherit!important;font-weight:700;text-align:left}
+.bpt-ec-late>button>span:first-child{display:inline-block}
+.bpt-ec-late>button>span:first-child::first-letter{text-transform:uppercase}
+.bpt-ec-late>button>span:last-child{color:#f2c853}
+
+/* 10.4.200 — niveaux, mode rapide, défis de la semaine */
+.bpt-ec-lvls{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin:2px 0 4px}
+.bpt-ec-lvls>button{padding:8px 4px;border-radius:10px;font-weight:800;font-size:13.5px;background:rgba(11,18,38,.6)!important;border:1px solid rgba(255,255,255,.16)!important;color:inherit!important}
+.bpt-ec-lvls>button.is-on{background:#f2c853!important;color:#0b1226!important;border-color:#f2c853!important}
+.bpt-ec-lvls>button.is-locked{opacity:.5}
+.bpt-ec-rapid{display:grid;gap:2px;width:100%;margin-top:10px;padding:12px 14px;border-radius:12px;text-align:left;background:linear-gradient(135deg,#3a2a6b,#1e2a55)!important;border:1px solid #9d7cff!important;color:#fff!important}
+.bpt-ec-rapid .is-l{font-weight:900;font-size:16px}
+.bpt-ec-rapid small{opacity:.85}
+.bpt-ec-timer{position:relative;height:26px;border-radius:999px;background:rgba(255,255,255,.1);overflow:hidden}
+.bpt-ec-timer>i{position:absolute;inset:0 auto 0 0;background:#7fd6a5;transition:width .1s linear}
+.bpt-ec-timer.is-low>i{background:#ff8a7a}
+.bpt-ec-timer>span{position:relative;display:block;text-align:center;font-weight:900;line-height:26px;color:#0b1226}
+.bpt-ec-lv{font-style:normal;font-size:11px;font-weight:800;padding:2px 7px;border-radius:999px;background:rgba(242,200,83,.18);color:#f2c853;margin-left:6px;white-space:nowrap}
+.bpt-ec-wa{width:100%;margin-top:8px;padding:10px;border-radius:10px;font-weight:800;background:#25d366!important;color:#06240f!important;border:0!important}

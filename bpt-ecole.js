@@ -408,10 +408,16 @@
   // Meilleure option, deuxième, et verdict : un choix à moins de MARGIN du meilleur compte comme bon (décision limite).
   function verdict(s,id){
     const by=s.options.slice().sort((a,b)=>b.ev-a.ev),best=by[0],second=by[1],mine=s.options.find(o=>o.id===id)||best;
-    const gap=best.ev-mine.ev,ok=gap<MARGIN,close=ok&&(mine!==best||best.ev-second.ev<MARGIN);
+    const M=(LEVELS[s.lvl]||LEVELS[2]).margin,gap=best.ev-mine.ev,ok=gap<M,close=ok&&(mine!==best||best.ev-second.ev<M);
     return {best,second,mine,ok,close,gap};
   }
   const MARGIN=0.3,SERIES=10,DEFI_N=5;
+  // 10.4.200 — niveaux de difficulté. Débutant : réponses chiffrées éloignées, marge « limite » large, décisions nettes.
+  // Intermédiaire : réglages d'origine (défi du jour, le même pour tous). Confirmé : réponses proches, marge serrée, cas serrés.
+  // Niveau suivant débloqué par une série de 10 réussie à 8 bonnes réponses ou plus.
+  const LEVELS=[null,{l:"Débutant",step:0.15,outs:4,margin:0.6},{l:"Intermédiaire",step:0.1,outs:2,margin:0.3},{l:"Confirmé",step:0.05,outs:1,margin:0.15}],UNLOCK=8;
+  // Mode rapide : Tapis ou couché, 10 secondes par décision.
+  const RAPID_S=10;
   // mode : hub (écran S'entraîner) · play (série libre, défi du jour ou erreur à revoir) · board (classement complet)
   let mode="hub",kind="all",run="free",review=null,cur=null,answered=null,score={n:0,good:0,streak:0},root=null;
   const who=()=>{try{return window.bptOnline?.me?.()||localStorage.getItem("bpt_live3_identity_name")||"";}catch(_e){return "";}};
@@ -419,6 +425,12 @@
   const lsSet=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));}catch(_e){}};
   const statKey=()=>"bpt_ecole_stats_"+who(),errKey=()=>"bpt_ecole_err2_"+who(),defiKey=()=>"bpt_ecole_defi_"+who();
   const loadStats=()=>lsGet(statKey(),{})||{};
+  const lvlKey=()=>"bpt_ecole_lvl_"+who();
+  const lvlState=()=>{const v=lsGet(lvlKey(),null)||{};const fb=Number((board||[]).find(x=>x.name===who())?.lvl)||0;
+    const max=Math.max(1,Math.min(3,Number(v.max)||1,3),Math.min(3,fb));return {max,cur:Math.min(max,Number(v.cur)||Math.min(2,max))};};
+  function setLvl(cur,max){const st=lvlState();max=Math.max(st.max,max||0);lsSet(lvlKey(),{cur:Math.min(cur,max),max});
+    if(max>st.max){const name=who(),d=fdb();if(name&&d)d.ref(`${ECOLE_ROOT}/${nameKey(name)}/lvl`).transaction(x=>Math.max(Number(x)||0,max)).catch(()=>{});}}
+  let level=2,unlocked=0;
   const ECOLE_ROOT="bpt/online/ecole",DEFI_ROOT="bpt/online/ecole_defi",MIN_RANKED=20;
   const nameKey=n=>String(n||"").replace(/[.#$\[\]\/]/g,"_");
   const fdb=()=>{try{return window.firebase?.database?.()||null;}catch(_e){return null;}};
@@ -426,6 +438,8 @@
   const hash=str=>{let h=2166136261;for(const c of str){h^=c.charCodeAt(0);h=Math.imul(h,16777619);}return h>>>0;};
   function bump(s,ok,k,best){s.n=(Number(s.n)||0)+1;s.good=(Number(s.good)||0)+(ok?1:0);s.kinds=s.kinds||{};const x=s.kinds[k]=s.kinds[k]||{n:0,good:0};x.n++;if(ok)x.good++;
     if(best&&(Number(s.best)||0)<best)s.best=best;return s;}
+  function saveRapidBest(g){const st=loadStats();if((Number(st.bestRapid)||0)<g){st.bestRapid=g;lsSet(statKey(),st);}
+    const name=who(),d=fdb();if(name&&d)d.ref(`${ECOLE_ROOT}/${nameKey(name)}/bestRapid`).transaction(x=>Math.max(Number(x)||0,g)).catch(()=>{});}
   function saveStats(ok,k){
     const best=run==="free"&&score.n===SERIES?score.good:0;lsSet(statKey(),bump(loadStats(),ok,k,best));
     const name=who(),d=fdb();if(!name||!d)return;
@@ -433,39 +447,67 @@
   }
   // Une situation = famille + graine : on peut la rejouer à l'identique (erreurs à revoir, défi du jour).
   // 10.4.199 : environ 4 situations sur 10 posent une autre question que « Que faites-vous ? » (chances, prix, outs, couchers).
-  function quizOf(q,v,type){
-    const c=type==="n"?v:Math.min(0.95,Math.max(0.05,Math.round(v*20)/20)),st=type==="n"?2:0.1,lo=type==="n"?1:0.02,hi=type==="n"?30:0.98;
+  function quizOf(q,v,type,lvl=2){
+    const L=LEVELS[lvl]||LEVELS[2],c=type==="n"?v:Math.min(0.95,Math.max(0.05,Math.round(v*20)/20)),st=type==="n"?L.outs:L.step,lo=type==="n"?1:0.02,hi=type==="n"?30:0.98;
     const cand=[c-2*st,c-st,c+st,c+2*st].filter(x=>x>=lo&&x<=hi),pickD=[];
     for(const x of [c-st,c+st,c-2*st,c+2*st])if(cand.includes(x)&&pickD.length<3)pickD.push(x);
     const vals=[c,...pickD].sort((a,b)=>a-b),lab=x=>type==="n"?`${Math.round(x)} cartes`:`${Math.round(x*100)} %`;
     return {q,choices:vals.map((x,i)=>({id:"q"+i,l:lab(x)})),correct:"q"+vals.indexOf(c),answer:lab(c)};
   }
-  function make(k,seed){const s=withSeed(seed,()=>GEN[k]());s.kind=k;s.seed=seed;
+  function make(k,seed,lvl=2,noQuiz=false){const s=withSeed(seed,()=>GEN[k]());s.kind=k;s.seed=seed;s.lvl=lvl;
     if(s.S){s.depth=depthOf(s.S);s.simple=[depthLine(s),...(s.simple||[])];}
     s.stacks=stacksOf(s,seeded(seed^0x5bd1e995));
     const r=seeded(seed^0x9e3779b9),u=r(),w=r();
-    if(s.qs&&s.qs.length&&u<0.4){const [q,v,t]=s.qs[Math.floor(w*s.qs.length)];s.quiz=quizOf(q,v,t);}
+    if(!noQuiz&&s.qs&&s.qs.length&&u<0.4){const [q,v,t]=s.qs[Math.floor(w*s.qs.length)];s.quiz=quizOf(q,v,t,lvl);}
     return s;}
   // Entraînement libre : pas deux fois de suite la même famille (« Tout mélanger »), ni la même main de départ dans la série.
   const recent=[];
   const handKey=h=>{const [a,b]=RV(h[0])>=RV(h[1])?h:[h[1],h[0]];return a[0]+b[0]+(a[0]===b[0]?"":a[1]===b[1]?"s":"o");};
-  function generate(k,seedOf){
+  function generate(k,seedOf,lvl=2,noQuiz=false){
     for(let a=0;a<25;a++){
       const seed=seedOf?seedOf(a):newSeed(),f=k==="all"?KINDS[(seedOf?seed:newSeed())%KINDS.length][0]:k;
       if(!seedOf&&a<20&&k==="all"&&recent.length&&recent[recent.length-1].k===f)continue;
-      const s=make(f,seed);
+      const s=make(f,seed,lvl,noQuiz);
       if(!seedOf&&a<20&&recent.some(x=>x.h===handKey(s.hero)))continue;
       if(!seedOf){recent.push({k:f,h:handKey(s.hero)});if(recent.length>8)recent.shift();}
       const v=verdict(s,null),d=v.best.ev-v.second.ev;
-      if(d>4&&withSeed(seed^0x5bd1e995,()=>R())<0.75)continue; // décisions évidentes plus rares : on garde surtout des cas à réfléchir
+      const rr=withSeed(seed^0x5bd1e995,()=>R());
+      if(lvl===1?(d<0.6&&rr<0.6):lvl===3?(d>2.5&&rr<0.9):(d>4&&rr<0.75))continue; // débutant : décisions nettes ; confirmé : cas serrés
       return s;
     }
-    return make(k==="all"?"call":k,seedOf?seedOf(99):newSeed());
+    return make(k==="all"?"call":k,seedOf?seedOf(99):newSeed(),lvl,noQuiz);
   }
   // Défi du jour : 5 situations, une de chaque famille, les mêmes pour tout le club (graine = date). Un seul essai.
-  function defiSituation(i){const base=hash("bpt-defi-"+today()),order=withSeed(base,()=>KINDS.map(x=>x[0]).sort(()=>R()-0.5));
+  // 10.4.200 — défis rattrapables : le défi du jour et ceux des 5 jours précédents (pas avant le lancement, le 21/12/2026)
+  // restent jouables, un seul essai chacun ; le résultat est rangé à la date du défi.
+  const DEFI_START="2026-12-21",DEFI_LATE=5;
+  const dayStr=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
+  const defiDays=()=>{const out=[],d=new Date();for(let k=0;k<=DEFI_LATE;k++){const x=new Date(d.getFullYear(),d.getMonth(),d.getDate()-k),s=dayStr(x);if(s>=DEFI_START)out.push(s);}return out;};
+  const dayLabel=s=>{const [y,m,d]=s.split("-").map(Number);return new Date(y,m-1,d).toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"short"});};
+  let defiDate=null,myDefi={},weekBoard=null;
+  // 10.4.200 — classement des défis de la semaine (lundi → dimanche) : bonnes réponses cumulées, défis rattrapés compris
+  // (rangés à leur date) ; partage WhatsApp en symboles simples (cf. agenda : emojis récents abîmés par wa.me).
+  const weekDays=()=>{const d=new Date(),back=(d.getDay()+6)%7,out=[];for(let k=back;k>=0;k--){const s=dayStr(new Date(d.getFullYear(),d.getMonth(),d.getDate()-k));if(s>=DEFI_START)out.push(s);}return out;};
+  async function loadWeek(){const d=fdb();if(!d){weekBoard=[];return;}
+    try{const res=await Promise.all(weekDays().map(day=>d.ref(`${DEFI_ROOT}/${day}`).once("value").then(x=>x.val()||{})));
+      const by=new Map();res.forEach(v=>Object.values(v).forEach(x=>{if(!x||!x.name)return;const r=by.get(x.name)||{name:x.name,good:0,n:0,at:0};r.good+=Number(x.good)||0;r.n++;r.at=Math.max(r.at,Number(x.at)||0);by.set(x.name,r);}));
+      weekBoard=[...by.values()].sort((a,b)=>b.good-a.good||a.n-b.n||a.at-b.at);}catch(_e){weekBoard=[];}}
+  const weekLabel=()=>{const w=weekDays()[0]||today(),[y,m,d]=w.split("-").map(Number);return new Date(y,m-1,d).toLocaleDateString("fr-FR",{day:"numeric",month:"long"});};
+  function weekText(){
+    const rows=(weekBoard||[]).slice(0,10).map((x,i)=>`${i===0?"★":(i+1)+"."} ${x.name} : ${x.good} bonne${x.good>1?"s":""} réponse${x.good>1?"s":""} (${x.n} défi${x.n>1?"s":""})`);
+    return ["♠ ♥  *DÉFIS BPT DE LA SEMAINE*  ♦ ♣","",`Semaine du ${weekLabel()} · 5 situations par jour`,"",...(rows.length?rows:["Personne n’a encore relevé de défi."]),"","➜ *Un défi manqué se rattrape pendant 5 jours*","➜ *À toi de jouer dans l’appli BPT* (S’entraîner) :","https://fracalemou.github.io/bpt/"].join("\n");
+  }
+  function shareWeek(){const url="https://wa.me/?text="+encodeURIComponent(weekText());const w=window.open(url,"_blank","noopener");if(!w)location.href=url;}                                   // défi en cours ; mes défis faits (Firebase), par date
+  function defiSituation(i,date=defiDate||today()){const base=hash("bpt-defi-"+date),order=withSeed(base,()=>KINDS.map(x=>x[0]).sort(()=>R()-0.5));
     return generate(order[i],a=>(base+i*7919+a*104729)>>>0);}
-  const defiState=()=>{const v=lsGet(defiKey(),null);return v&&v.date===today()?v:{date:today(),i:0,good:0,done:false};};
+  function defiAll(){let v=lsGet(defiKey(),null)||{};if(v.date&&!v.days)v={days:{[v.date]:{i:v.i,good:v.good,done:v.done}}};return v.days?v:{days:{}};}
+  const defiState=(date=today())=>{const l=defiAll().days[date],f=myDefi[date];
+    if(f)return {date,i:DEFI_N,good:f.good,done:true};return l?{date,i:l.i||0,good:l.good||0,done:!!l.done}:{date,i:0,good:0,done:false};};
+  function saveDefi(date,st){const v=defiAll(),keep=new Set(defiDays());v.days[date]=st;
+    for(const k of Object.keys(v.days))if(!keep.has(k))delete v.days[k];lsSet(defiKey(),v);}
+  async function loadMyDefi(){const d=fdb(),name=who();if(!d||!name)return;
+    try{const res=await Promise.all(defiDays().map(day=>d.ref(`${DEFI_ROOT}/${day}/${nameKey(name)}`).once("value").then(x=>[day,x.val()])));
+      myDefi={};res.forEach(([day,v])=>{if(v&&v.name)myDefi[day]=v;});}catch(_e){}}
   let defiBoard=null,board=null;
   async function loadDefiBoard(){const d=fdb();if(!d){defiBoard=[];return;}
     try{defiBoard=Object.values((await d.ref(`${DEFI_ROOT}/${today()}`).once("value")).val()||{}).filter(x=>x&&x.name);}catch(_e){defiBoard=[];}}
@@ -496,14 +538,17 @@
   const rankedOf=b=>b.filter(x=>x.n>=MIN_RANKED).sort((a,c)=>rate(c)-rate(a)||c.n-a.n);
   function hubHtml(){
     const st=loadStats(),me=who(),ds=defiState(),errs=errors();
+    const late=defiDays().filter(d=>d!==today()).map(d=>defiState(d)).filter(x=>!x.done).reverse();
     const done=defiBoard?defiBoard.length:null,top=defiBoard&&defiBoard.length?defiBoard.slice().sort((a,b)=>b.good-a.good||a.at-b.at)[0]:null;
     const dots=Array.from({length:DEFI_N},(_x,i)=>`<span class="${i<ds.i?"is-done":""}"></span>`).join("");
     const dateL=new Date().toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"short"});
     const defi=`<section class="bpt-ec-sec bpt-ec-defi"><div class="bpt-ec-sh"><h2>Défi du jour</h2><span>${esc(dateL)}</span></div>
-      <p>${DEFI_N} situations de familles différentes, <b>les mêmes pour tout le club</b>. Un seul essai par jour.</p>
+      <p>${DEFI_N} situations de familles différentes, <b>les mêmes pour tout le club</b>. Un seul essai ; un défi manqué se rattrape pendant 5 jours.</p>
       <div class="bpt-ec-dots" aria-label="Progression : ${ds.i} sur ${DEFI_N}">${dots}</div>
       ${ds.done?`<p class="bpt-ec-defi-done">Défi relevé : <b>${ds.good} / ${DEFI_N}</b>. Rendez-vous demain.</p>`
-        :`<button type="button" class="bpt-ec-cta" data-ec-defi>${ds.i?`Reprendre le défi (${ds.i} / ${DEFI_N})`:"Relever le défi"}</button>`}
+        :`<button type="button" class="bpt-ec-cta" data-ec-defi="${today()}">${ds.i?`Reprendre le défi (${ds.i} / ${DEFI_N})`:"Relever le défi"}</button>`}
+      ${late.length?`<div class="bpt-ec-late"><b>⏰ ${late.length} défi${late.length>1?"s":""} en retard</b><small>à rattraper dans les ${DEFI_LATE} jours</small>
+        ${late.map(x=>`<button type="button" data-ec-defi="${x.date}"><span>${esc(dayLabel(x.date))}</span><span>${x.i?`reprendre ${x.i} / ${DEFI_N} ›`:"Rattraper ›"}</span></button>`).join("")}</div>`:""}
       <p class="bpt-ec-note">${done===null?"…":done?`${done} joueur${done>1?"s l'ont":" l'a"} fait · meilleur score ${top.good}/${DEFI_N} (${fn(top.name)})`:"Personne ne l'a encore fait aujourd'hui."}</p></section>`;
     const ks=KINDS.map(([k,l])=>{const x=st.kinds?.[k];return {k,l,n:x?.n||0,r:x&&x.n?x.good/x.n:null};});
     const weak=ks.filter(x=>x.n>=5).sort((a,b)=>a.r-b.r)[0];
@@ -511,11 +556,13 @@
       <span class="is-l">${esc(x.l)}</span><b>${x.r===null?"—":Math.round(100*x.r)+" %"}</b>
       <span class="bpt-ec-bar"><i style="width:${x.r===null?0:Math.round(100*x.r)}%"></i></span>
       <small>${weak&&x.k===weak.k&&weak.r<0.7?"votre point faible":x.n?`${x.n} décision${x.n>1?"s":""}`:"à découvrir"}</small></button>`;
-    const free=`<section class="bpt-ec-sec"><div class="bpt-ec-sh"><h2>Entraînement libre</h2><span>${st.n?`${Math.round(100*st.good/st.n)} % sur ${st.n} décisions`:"vos bonnes décisions"}</span></div>
-      <div class="bpt-ec-kinds">${ks.map(tile).join("")}<button type="button" class="bpt-ec-kind is-all" data-ec-kind="all"><span class="is-l">Tout mélanger</span><small>série de ${SERIES}${st.best?` · record ${st.best}/${SERIES}`:""}</small></button></div></section>`;
-    const rev=errs.length?`<section class="bpt-ec-sec"><div class="bpt-ec-sh"><h2>À revoir</h2><span>${errs.length} erreur${errs.length>1?"s":""} récente${errs.length>1?"s":""}</span></div>
-      ${errs.slice(0,3).map(e=>`<button type="button" class="bpt-ec-err" data-ec-review="${e.seed}"><span class="bpt-ec-mini">${e.hero.map(card).join("")}</span>
-        <span class="is-t"><b>${esc(KLABEL[e.kind]||"")}</b><small>${esc(e.mine)} au lieu de ${esc(e.best)}${e.gap?` · −${fmt(e.gap)} BB`:""}</small></span><span class="is-go">Revoir ›</span></button>`).join("")}</section>`:"";
+    const lv=lvlState();
+    const lvls=`<div class="bpt-ec-lvls" role="group" aria-label="Niveau de difficulté">${[1,2,3].map(i=>`<button type="button" data-ec-lvl="${i}" class="${i===lv.cur?"is-on":""}${i>lv.max?" is-locked":""}"${i>lv.max?" disabled":""}>${i>lv.max?"🔒 ":""}${LEVELS[i].l}</button>`).join("")}</div>
+      <p class="bpt-ec-note">${lv.max<3?`Réussissez une série à ${UNLOCK}/${SERIES} ou plus pour débloquer « ${LEVELS[lv.max+1].l} ».`:"Tous les niveaux sont débloqués."}</p>`;
+    const rapid=`<button type="button" class="bpt-ec-rapid" data-ec-rapid><span class="is-l">⚡ Mode rapide</span><small>Tapis ou couché · ${RAPID_S} secondes par décision · série de ${SERIES}${st.bestRapid?` · record ${st.bestRapid}/${SERIES}`:""}</small></button>`;
+    const free=`<section class="bpt-ec-sec"><div class="bpt-ec-sh"><h2>Entraînement libre</h2><span>${st.n?`${Math.round(100*st.good/st.n)} % sur ${st.n} décisions`:"vos bonnes décisions"}</span></div>${lvls}
+      <div class="bpt-ec-kinds">${ks.map(tile).join("")}<button type="button" class="bpt-ec-kind is-all" data-ec-kind="all"><span class="is-l">Tout mélanger</span><small>série de ${SERIES}${st.best?` · record ${st.best}/${SERIES}`:""}</small></button></div>${rapid}</section>`;
+    // 10.4.200 : « À revoir » retiré (liste des erreurs) à la demande du club.
     let club=`<p class="bpt-ec-wait">Chargement du classement…</p>`;
     if(board){const ranked=rankedOf(board),pos=ranked.findIndex(x=>x.name===me),rows=ranked.slice(0,3).map((x,i)=>[x,i]);
       if(pos>2)rows.push([ranked[pos],pos]);
@@ -523,10 +570,17 @@
       club=(rows.length?rows.map(([x,i])=>`<div class="bpt-ec-top${x.name===me?" is-me":""}"><span>${i+1}</span><span>${fn(x.name)}</span><b>${Math.round(100*rate(x))} %</b><small>${x.n} déc.</small></div>`).join("")
         :`<p class="bpt-ec-none">Personne n'a encore ${MIN_RANKED} décisions.</p>`)
         +(mine&&mine.n<MIN_RANKED?`<p class="bpt-ec-note">Vous : en rodage, ${mine.n} décision${mine.n>1?"s":""} sur ${MIN_RANKED}.</p>`:"");}
+    const me2=who(),wb=weekBoard,wpos=wb?wb.findIndex(x=>x.name===me2):-1,wrows=wb?wb.slice(0,5).map((x,i)=>[x,i]):[];
+    if(wpos>4)wrows.push([wb[wpos],wpos]);
+    const weekS=`<section class="bpt-ec-sec bpt-ec-week"><div class="bpt-ec-sh"><h2>🏆 Défis de la semaine</h2><span>depuis le ${esc(weekLabel())}</span></div>
+      ${wb===null?`<p class="bpt-ec-wait">Chargement…</p>`:wrows.length?wrows.map(([x,i])=>`<div class="bpt-ec-top${x.name===me2?" is-me":""}"><span>${i+1}</span><span>${fn(x.name)}</span><b>${x.good} pts</b><small>${x.n} défi${x.n>1?"s":""}</small></div>`).join("")
+        :`<p class="bpt-ec-none">Personne n'a encore relevé de défi cette semaine.</p>`}
+      <p class="bpt-ec-note">1 point par bonne réponse, défis rattrapés compris.</p>
+      ${wb&&wb.length?`<button type="button" class="bpt-ec-wa" data-ec-wa>💬 Partager sur WhatsApp</button>`:""}</section>`;
     const clubS=`<section class="bpt-ec-sec"><div class="bpt-ec-sh"><h2>Classement du club</h2><span>dès ${MIN_RANKED} décisions</span></div>${club}
       <button type="button" class="bpt-ec-link" data-ec-board>Classement complet, dans Championnat ›</button></section>`;
     return `<div class="bpt-ec-title"><h1>S'entraîner</h1><p>Des décisions de tournoi, corrigées et expliquées.</p></div>
-      <div class="bpt-ec-hub"><div class="bpt-ec-col">${defi}${free}</div><div class="bpt-ec-col">${rev}${clubS}</div></div>`;
+      <div class="bpt-ec-hub"><div class="bpt-ec-col">${defi}${free}</div><div class="bpt-ec-col">${weekS}${clubS}</div></div>`;
   }
   function boardHtml(){
     if(!board)return `<p class="bpt-ec-wait">Chargement du classement…</p>`;
@@ -539,18 +593,23 @@
       <p class="bpt-ec-hyp">Score = part de bonnes décisions (une décision limite compte comme bonne). Classement à partir de ${MIN_RANKED} décisions ; à égalité, le plus de décisions devant.</p>`;
   }
   const total=()=>run==="defi"?DEFI_N:run==="review"?1:SERIES;
+  function endHtml(st,N){
+    const rec=run==="free"&&st.best?` · record ${st.best} / ${SERIES}`:run==="rapid"&&st.bestRapid?` · record ${st.bestRapid} / ${SERIES}`:"";
+    const up=run==="free"&&unlocked?`<br>🎉 Niveau <b>${LEVELS[unlocked].l}</b> débloqué !`:"";
+    return `<p class="bpt-ec-end">${run==="defi"?"Défi terminé":"Série terminée"} : <b>${score.good} / ${N}</b>${rec}${up}</p>`;
+  }
   function playHtml(){
     const s=cur,st=loadStats(),N=total();
-    const what=run==="defi"?"Défi du jour":run==="review"?"À revoir":KLABEL[kind];
-    const sub=s&&(run!=="free"||kind==="all")?` · ${esc(s.title)}`:"";
+    const what=run==="rapid"?"⚡ Mode rapide":run==="defi"?(defiDate&&defiDate!==today()?`Défi du ${dayLabel(defiDate).replace(/^\S+ /,"")}`:"Défi du jour"):run==="review"?"À revoir":KLABEL[kind];
+    const sub=run==="rapid"?"":s&&(run!=="free"||kind==="all")?` · ${esc(s.title)}`:"";
     const sc=run==="review"?"":`<span class="bpt-ec-sc">${Math.min(score.n+(answered?0:1),N)}/${N} · ✅ ${score.good} · 🔥 ${score.streak}</span>`;
-    const head=`<div class="bpt-ec-bar-top"><button type="button" class="bpt-ec-back" data-ec-hub aria-label="Retour à S'entraîner">‹</button><b>${run==="free"&&kind==="all"&&s?esc(s.title):esc(what)+sub}</b>${sc}</div>`;
+    const head=`<div class="bpt-ec-bar-top"><button type="button" class="bpt-ec-back" data-ec-hub aria-label="Retour à S'entraîner">‹</button><b>${run==="free"&&kind==="all"&&s?esc(s.title):esc(what)+sub}</b>${run==="free"?`<em class="bpt-ec-lv">${LEVELS[level].l}</em>`:""}${sc}</div>`;
     if(!s)return head+`<p class="bpt-ec-wait" data-ec-wait>Préparation des mains de départ…</p>`;
     const last=answered&&score.n>=N;
     let res="";
     if(answered&&s.quiz){
       const ok=answered===s.quiz.correct,mineL=s.quiz.choices.find(c=>c.id===answered)?.l||"";
-      const end=last&&run!=="review"?`<p class="bpt-ec-end">${run==="defi"?"Défi terminé":"Série terminée"} : <b>${score.good} / ${N}</b>${run==="free"&&st.best?` · record ${st.best} / ${SERIES}`:""}</p>`:"";
+      const end=last&&run!=="review"?endHtml(st,N):"";
       const nextL=run==="review"?"Retour à l'entraînement":last?(run==="defi"?"Voir le résultat":"Nouvelle série →"):"Situation suivante →";
       const vb=s.options.slice().sort((a,b)=>b.ev-a.ev)[0];
       res=`<div class="bpt-ec-res ${ok?"is-ok":"is-ko"}"><b>${ok?"✅ Bonne réponse":"❌ Pas tout à fait"}</b>
@@ -558,10 +617,11 @@
         ${end}<button type="button" class="bpt-ec-next" data-ec-next>${nextL}</button>
         <div class="bpt-ec-why"><b>Pourquoi ?</b><ul>${(s.simple||[]).map(x=>`<li>${x}</li>`).join("")}</ul>${s.tip?`<p class="bpt-ec-tip">💡 <b>À retenir</b> : ${s.tip}</p>`:""}</div>`;
     }else if(answered){
-      const {best,second,mine,ok,close,gap}=verdict(s,answered),lb=o=>esc(o.l.split(" ·")[0]);
-      const end=last&&run!=="review"?`<p class="bpt-ec-end">${run==="defi"?"Défi terminé":"Série terminée"} : <b>${score.good} / ${N}</b>${run==="free"&&st.best?` · record ${st.best} / ${SERIES}`:""}</p>`:"";
+      const v0=verdict(s,answered==="timeout"?null:answered),{best,second,ok:ok0,close:close0,gap:gap0}=v0,lb=o=>esc(o.l.split(" ·")[0]);
+      const to=answered==="timeout",mine=to?{l:"Temps écoulé"}:v0.mine,ok=!to&&ok0,close=!to&&close0,gap=to?0:gap0;
+      const end=last&&run!=="review"?endHtml(st,N):"";
       const nextL=run==="review"?"Retour à l'entraînement":last?(run==="defi"?"Voir le résultat":"Nouvelle série →"):"Situation suivante →";
-      res=`<div class="bpt-ec-res ${close?"is-close":ok?"is-ok":"is-ko"}"><b>${close?"⚖️ Décision limite":ok?"✅ Bonne décision":"❌ À revoir"}</b>
+      res=`<div class="bpt-ec-res ${close?"is-close":ok?"is-ok":"is-ko"}"><b>${to?"⏱ Temps écoulé":close?"⚖️ Décision limite":ok?"✅ Bonne décision":"❌ Pas le bon choix"}</b>
         <span>${mine!==best&&ok?`« ${lb(mine)} » vaut presque « ${lb(best)} » : les deux se défendent.`:close?`« ${lb(best)} » et « ${lb(second)} » se valent : les deux se défendent.`:`Meilleur choix : <b>${lb(best)}</b>${mine!==best?` (votre choix fait perdre ${fmt(gap)} BB en moyenne)`:""}.`}</span></div>
         ${end}<button type="button" class="bpt-ec-next" data-ec-next>${nextL}</button>
         <p class="bpt-ec-evh">Gain moyen de chaque choix</p><div class="bpt-ec-evs">${s.options.map(o=>`<div class="${o===best?"is-best":""}"><span>${esc(o.l.split(" ·")[0])}</span><b>${sgn(o.ev)}</b></div>`).join("")}</div>
@@ -575,47 +635,59 @@
         ${s.stacks&&s.stacks.length?`<div class="bpt-ec-stks">${s.stacks.map(stackHtml).join("")}</div>`:""}
         ${s.table.post?"":`<p class="bpt-ec-pos">${posLine(s.table.heroK)}</p>`}</div>
       <div class="bpt-ec-side">${answered?res:s.quiz?`<p class="bpt-ec-q">❓ ${esc(s.quiz.q)}</p><div class="bpt-ec-acts is-quiz">${s.quiz.choices.map(o=>`<button type="button" data-ec-ans="${o.id}" class="is-go">${esc(o.l)}</button>`).join("")}</div>`
-        :`<p class="bpt-ec-q">Que faites-vous ?</p><div class="bpt-ec-acts">${s.options.map(o=>`<button type="button" data-ec-ans="${o.id}" class="${o.id==="fold"?"is-fold":"is-go"}">${esc(o.l)}</button>`).join("")}</div>`}</div></div>`;
+        :`<p class="bpt-ec-q">Que faites-vous ?</p>${run==="rapid"?`<div class="bpt-ec-timer" data-ec-timer><i style="width:100%"></i><span>${RAPID_S} s</span></div>`:""}<div class="bpt-ec-acts">${s.options.map(o=>`<button type="button" data-ec-ans="${o.id}" class="${o.id==="fold"?"is-fold":"is-go"}">${esc(o.l)}</button>`).join("")}</div>`}</div></div>`;
   }
   function draw(){
     if(!root)return;
     document.body.classList.toggle("bpt-ec-playing",mode==="play"&&!!document.getElementById("ecole")?.classList.contains("active"));
     root.innerHTML=mode==="play"?playHtml():hubHtml();
   }
-  function hub(){mode="hub";cur=null;answered=null;draw();board=null;defiBoard=null;
-    Promise.all([loadBoard(),loadDefiBoard()]).then(()=>{if(mode==="hub")draw();});}
+  function hub(){stopTimer();mode="hub";cur=null;answered=null;level=lvlState().cur;draw();board=null;defiBoard=null;weekBoard=null;
+    Promise.all([loadBoard(),loadDefiBoard(),loadMyDefi(),loadWeek()]).then(()=>{level=lvlState().cur;}).then(()=>{if(mode==="hub")draw();});}
   async function deal(){
     cur=null;answered=null;draw();
     await ensureRanking(p=>{const w=root?.querySelector("[data-ec-wait]");if(w)w.textContent=`Préparation des mains de départ… ${Math.round(p*100)} %`;});
     await new Promise(r=>setTimeout(r,0));
-    cur=run==="defi"?defiSituation(score.n):run==="review"?make(review.kind,review.seed):generate(kind);draw();
+    cur=run==="defi"?defiSituation(score.n):run==="review"?make(review.kind,review.seed):run==="rapid"?generate("push",null,level,true):generate(kind,null,level);draw();
+    if(run==="rapid")startTimer();
     window.scrollTo?.({top:0,behavior:"smooth"});
   }
-  function start(r,k){run=r;kind=k||"all";mode="play";
-    if(r==="defi"){const ds=defiState();if(ds.done){hub();return;}score={n:ds.i,good:ds.good,streak:0};}else score={n:0,good:0,streak:0};
+  let timer=null;
+  const stopTimer=()=>{if(timer){clearInterval(timer);timer=null;}};
+  function startTimer(){stopTimer();const end=Date.now()+RAPID_S*1000;
+    timer=setInterval(()=>{const left=end-Date.now(),el=root?.querySelector("[data-ec-timer]");
+      if(el){el.querySelector("i").style.width=Math.max(0,100*left/(RAPID_S*1000))+"%";el.querySelector("span").textContent=Math.max(0,Math.ceil(left/1000))+" s";el.classList.toggle("is-low",left<=3000);}
+      if(left<=0){stopTimer();answer("timeout");}},100);}
+  function start(r,k,date){stopTimer();unlocked=0;run=r;kind=k||"all";mode="play";
+    if(r==="defi"){defiDate=defiDays().includes(date)?date:today();const ds=defiState(defiDate);if(ds.done){hub();return;}score={n:ds.i,good:ds.good,streak:0};}else score={n:0,good:0,streak:0};
     deal();}
   function answer(id){
-    if(!cur||answered)return;answered=id;
-    const v=cur.quiz?{ok:id===cur.quiz.correct,quiz:true,mine:{l:cur.quiz.choices.find(c=>c.id===id)?.l||""},best:{l:cur.quiz.answer},gap:0}:verdict(cur,id),ok=v.ok;
+    if(!cur||answered)return;answered=id;stopTimer();
+    const v=id==="timeout"?{ok:false}:cur.quiz?{ok:id===cur.quiz.correct,quiz:true,mine:{l:cur.quiz.choices.find(c=>c.id===id)?.l||""},best:{l:cur.quiz.answer},gap:0}:verdict(cur,id),ok=v.ok;
     if(run==="review"){if(ok)dropError(cur.seed);score.n=1;draw();return;}
     score.n++;if(ok){score.good++;score.streak++;}else score.streak=0;
-    if(!ok)addError(cur,v);
     saveStats(ok,cur.kind);
-    if(run==="defi"){const ds={date:today(),i:score.n,good:score.good,done:score.n>=DEFI_N};lsSet(defiKey(),ds);
-      const name=who(),d=fdb();if(ds.done&&name&&d)d.ref(`${DEFI_ROOT}/${today()}/${nameKey(name)}`).set({name,good:ds.good,at:Date.now()}).catch(()=>{});}
+    if(score.n>=SERIES&&run==="rapid")saveRapidBest(score.good);
+    if(score.n>=SERIES&&run==="free"&&score.good>=UNLOCK&&level<3&&lvlState().max<=level){unlocked=level+1;setLvl(level,level+1);}
+    if(run==="defi"){const day=defiDate||today(),ds={i:score.n,good:score.good,done:score.n>=DEFI_N};saveDefi(day,ds);
+      const name=who(),d=fdb();if(ds.done&&name&&d){const rec={name,good:ds.good,at:Date.now(),...(day!==today()?{late:true}:{})};myDefi[day]=rec;
+        d.ref(`${DEFI_ROOT}/${day}/${nameKey(name)}`).set(rec).catch(()=>{});}}
     draw();
   }
   function onClick(e){
     const g=s=>e.target.closest(s);let el;
-    if(g("[data-ec-hub]")){hub();return;}
+    if(g("[data-ec-hub]")){stopTimer();hub();return;}
     if(g("[data-ec-board]")){showBoard();return;}
-    if(g("[data-ec-defi]")){start("defi");return;}
+    if((el=g("[data-ec-lvl]"))){if(!el.disabled){level=Number(el.dataset.ecLvl);setLvl(level);draw();}return;}
+    if(g("[data-ec-wa]")){shareWeek();return;}
+    if(g("[data-ec-rapid]")){start("rapid","push");return;}
+    if((el=g("[data-ec-defi]"))){start("defi",null,el.dataset.ecDefi);return;}
     if((el=g("[data-ec-kind]"))){start("free",el.dataset.ecKind);return;}
     if((el=g("[data-ec-review]"))){review=errors().find(x=>String(x.seed)===el.dataset.ecReview);if(review)start("review");return;}
     if((el=g("[data-ec-ans]"))){answer(el.dataset.ecAns);return;}
     if(g("[data-ec-next]")){
       if(run==="review"||(run==="defi"&&score.n>=DEFI_N)){hub();return;}
-      if(score.n>=SERIES)score={n:0,good:0,streak:0};deal();return;}
+      if(score.n>=SERIES){score={n:0,good:0,streak:0};unlocked=0;}deal();return;}
   }
   // L'écran S'entraîner est une vue de l'appli (#ecole, onglet Live › S'entraîner) : rendu à chaque ouverture.
   function mount(){
@@ -623,7 +695,7 @@
     if(!root.dataset.ecBound){root.dataset.ecBound="1";root.addEventListener("click",onClick);}
     const view=document.getElementById("ecole");
     if(view&&!view.dataset.ecObs){view.dataset.ecObs="1";let was=false;
-      new MutationObserver(()=>{const on=view.classList.contains("active");if(on&&!was){if(mode==="play"&&cur)draw();else hub();}if(!on)document.body.classList.remove("bpt-ec-playing");was=on;}).observe(view,{attributes:true,attributeFilter:["class"]});}
+      new MutationObserver(()=>{const on=view.classList.contains("active");if(on&&!was){if(mode==="play"&&cur)draw();else hub();}if(!on){document.body.classList.remove("bpt-ec-playing");if(timer){stopTimer();if(mode==="play"&&run==="rapid")hub();}}was=on;}).observe(view,{attributes:true,attributeFilter:["class"]});}
   }
   // Le classement complet est rangé avec les autres : Championnat › Classement › « 🎯 Entraînement ».
   async function renderBoard(el){
@@ -642,5 +714,5 @@
   }
   function open(){mount();if(typeof window.showView==="function")window.showView("ecole");}
   if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",()=>{mount();markNew();});else{mount();markNew();}
-  window.bptEcole={open,renderBoard,_test:{ev7,equityVs,ensureRanking,topRange,genPush,genCall,genDraw,genOpen,genVsOpen,verdict,outsOf,make,genMulti,equityMulti,defiSituation,get ranking(){return ranking;}}};
+  window.bptEcole={open,renderBoard,_test:{ev7,equityVs,ensureRanking,topRange,genPush,genCall,genDraw,genOpen,genVsOpen,verdict,outsOf,make,quizOf,weekText,get level(){return level;},genMulti,equityMulti,defiSituation,get ranking(){return ranking;}}};
 })();
