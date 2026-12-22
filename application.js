@@ -2539,7 +2539,10 @@ function finishedRecapSections(rows){
     // 10.4.187 — Pronos (anciens bilans avec mises : affichés en points, comme le classement).
     const betLabel=t=>t==='winner'?'Vainqueur':'1er éliminé',rows=recap.betting.rows.map(b=>({...b,hit:b.hit!==undefined?!!b.hit:String(b.pick)===String(b.actual),points:bptPronoRowPoints(b)}));
     const seers=[...new Set(rows.filter(r=>r.hit).map(r=>r.player))];
-    h+='<section class="bpt-recap-section"><h3>🔮 Pronos</h3><p>'+(seers.length?'Ils avaient vu juste : <b>'+seers.map(esc).join(', ')+'</b>':'Personne n’avait vu juste cette fois.')+'</p><div class="bpt-recap-bets-table"><div class="bpt-recap-bets-row head"><b>Joueur</b><b>Prono</b><b>Choix</b><b>Résultat</b><b>Points</b></div>'+rows.map(b=>`<div class="bpt-recap-bets-row"><strong>${esc(b.player)}</strong><span>${betLabel(b.type)}</span><span>${esc(b.pick)}${Number(b.odds)>0?' <small>(cote '+bptFmtPts(b.odds)+')</small>':''}</span><span class="${b.hit?'is-hit':'is-miss'}">${b.hit?'✓ Vu juste':'✕ Raté'}</span><b class="${b.hit?'is-hit':'is-miss'}">${b.points?'+'+bptFmtPts(b.points)+' pts':'0'}</b></div>`).join('')+'</div></section>';
+    const topId='bptPronoTop'+Math.random().toString(36).slice(2,8);
+    setTimeout(()=>bptPronoSeasonTop(CURRENT_SEASON_KEY).then(t=>{const el=document.getElementById(topId);if(!el)return;
+      el.innerHTML=t.length?'🏆 Classement des pronostiqueurs : '+t.map((x,i)=>`<b>${i+1}. ${esc(x.name)}</b> ${bptFmtPts(x.points)} pts`).join(' · ')+' <small>(détail dans Championnat › Classement)</small>':'';}),0);
+    h+='<section class="bpt-recap-section"><h3>🔮 Pronos</h3><p class="bpt-recap-prono-top" id="'+topId+'"></p><p>'+(seers.length?'Ils avaient vu juste : <b>'+seers.map(esc).join(', ')+'</b>':'Personne n’avait vu juste cette fois.')+'</p><div class="bpt-recap-bets-table"><div class="bpt-recap-bets-row head"><b>Joueur</b><b>Prono</b><b>Choix</b><b>Résultat</b><b>Points</b></div>'+rows.map(b=>`<div class="bpt-recap-bets-row"><strong>${esc(b.player)}</strong><span>${betLabel(b.type)}</span><span>${esc(b.pick)}${Number(b.odds)>0?' <small>(cote '+bptFmtPts(b.odds)+')</small>':''}</span><span class="${b.hit?'is-hit':'is-miss'}">${b.hit?'✓ Vu juste':'✕ Raté'}</span><b class="${b.hit?'is-hit':'is-miss'}">${b.points?'+'+bptFmtPts(b.points)+' pts':'0'}</b></div>`).join('')+'</div></section>';
   }
   if(recap.highlights.length)h+='<section class="bpt-recap-section"><h3>🏅 Records et accomplissements</h3>'+items(recap.highlights)+'</section>';
   const stackItems=bptStackRecapItems(recap.stacks);
@@ -3844,7 +3847,7 @@ function updateSeasonContextTitles(){
 let rankingMode='points';
 function setRankingMode(mode){
   // 10.4.197 : 3e classement « Entraînement » (bonnes décisions, bpt-ecole.js), tous temps confondus.
-  rankingMode=mode==='bets'||mode==='ecole'?mode:'points';
+  rankingMode=mode==='bets'?mode:'points'; // 10.4.203 : classement de l'entraînement rangé dans S'entraîner
   const points=document.getElementById('rankingPointsContent'),bets=document.getElementById('bptBettingRankingPanel'),ecole=document.getElementById('ecoleRankingPanel');
   if(points)points.hidden=rankingMode!=='points';
   if(bets)bets.hidden=rankingMode!=='bets';
@@ -3946,6 +3949,19 @@ async function purgeBettingForSeason(seasonKey=CURRENT_SEASON_KEY){
   return removed;
 }
 
+// 10.4.203 — top 3 des pronostiqueurs de la saison, pour le récap d'une partie qui a eu des pronos (texte, visuel, appli).
+async function bptPronoSeasonTop(season,n=3){
+  try{
+    const dbx=window.bptFirebaseDb?.();if(!dbx?.ref)return [];
+    const root=(await dbx.ref('bpt/bettingLedger').once('value')).val()||{},by=new Map();
+    Object.values(root.sessions||{}).filter(s=>!s.season||String(s.season)===String(season||CURRENT_SEASON_KEY)).forEach(s=>(s.rows||[]).forEach(row=>{
+      const name=String(row.player||'').trim();if(!name)return;const it=by.get(name)||{name,points:0,hits:0};
+      const pts=bptPronoRowPoints(row,s);it.points=Math.round((it.points+pts)*10)/10;if(pts>0)it.hits++;by.set(name,it);}));
+    return [...by.values()].filter(r=>r.points>0).sort((a,b)=>b.points-a.points||b.hits-a.hits||a.name.localeCompare(b.name,'fr')).slice(0,n);
+  }catch(_e){return [];}
+}
+window.bptPronoSeasonTop=bptPronoSeasonTop;
+window.bptPronoRowPoints=bptPronoRowPoints;
 async function renderBettingRanking(){
   const panel=document.getElementById('bptBettingRankingPanel');if(!panel)return;
   try{

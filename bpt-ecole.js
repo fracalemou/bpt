@@ -678,8 +678,9 @@
         :`<p class="bpt-ec-none">Personne n'a encore relevé de défi cette semaine.</p>`}
       <p class="bpt-ec-note">1 point par bonne réponse, défis rattrapés compris.</p>
       ${wb&&wb.length?`<button type="button" class="bpt-ec-wa" data-ec-wa>💬 Partager sur WhatsApp</button>`:""}</section>`;
+    if(board&&boardOpen)club=boardHtml();
     const clubS=`<section class="bpt-ec-sec"><div class="bpt-ec-sh"><h2>Classement du club</h2><span>dès ${MIN_RANKED} décisions</span></div>${club}
-      <button type="button" class="bpt-ec-link" data-ec-board>Classement complet, dans Championnat ›</button></section>`;
+      <button type="button" class="bpt-ec-link" data-ec-board>${boardOpen?"Réduire le classement ‹":"Classement complet ›"}</button></section>`;
     return `<div class="bpt-ec-title"><h1>S'entraîner</h1><p>Des décisions de tournoi, corrigées et expliquées.</p></div>
       <div class="bpt-ec-hub"><div class="bpt-ec-col">${defi}${free}</div><div class="bpt-ec-col">${weekS}${clubS}</div></div>`;
   }
@@ -783,7 +784,7 @@
   function onClick(e){
     const g=s=>e.target.closest(s);let el;
     if(g("[data-ec-hub]")){stopTimer();hub();return;}
-    if(g("[data-ec-board]")){showBoard();return;}
+    if(g("[data-ec-board]")){boardOpen=!boardOpen;draw();if(boardOpen)root.querySelector("[data-ec-board]")?.closest("section")?.scrollIntoView({block:"start",behavior:"smooth"});return;}
     if((el=g("[data-ec-lvl]"))){if(!el.disabled){level=Number(el.dataset.ecLvl);setLvl(level);draw();}return;}
     if(g("[data-ec-wa]")){shareWeek();return;}
     if(g("[data-ec-rapid]")){start("rapid","push");return;}
@@ -808,10 +809,8 @@
     const head=`<div class="bpt-ec-sh"><h2>🎯 Classement de l'entraînement</h2><span>bonnes décisions · toutes saisons</span></div>`;
     board=null;el.innerHTML=head+boardHtml();await loadBoard();if(!el.hidden)el.innerHTML=head+boardHtml();
   }
-  function showBoard(){
-    const nav=document.querySelector('nav#nav button[data-view="ranking"]');if(nav)nav.click();else window.showView?.("ranking");
-    setTimeout(()=>{window.setRankingMode?.("ecole");document.getElementById("rankingEcoleModeBtn")?.scrollIntoView({block:"start",behavior:"smooth"});},350);
-  }
+  // 10.4.203 : le classement complet s'ouvre dans S'entraîner (retiré de Championnat › Classement).
+  let boardOpen=false;
   // Badge « NOUVEAU » jusqu'au 31/01/2027 (même règle que les pronos) : onglet S'entraîner et classement « Entraînement ».
   function markNew(){
     const on=today()<="2027-01-31",nav=document.querySelector('nav#nav button[data-view="ecole"]'),rk=document.getElementById("rankingEcoleModeBtn");
