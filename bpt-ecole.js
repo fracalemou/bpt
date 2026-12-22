@@ -385,14 +385,18 @@
     const eq=equityVs(hero,[],cr.combos,3000),ip=!sb,R=realize(eq,ip);
     const pNo=Math.pow(1-d/100,pos.behind),p3=(1-pNo)*t/d,pC=1-pNo-p3,steal=(sb?1:1.5)+A,pot=(sb?2*o:2*o+0.5)+A;
     const called=eq*R*pot-o,evOpen=pNo*steal+p3*(-o)+pC*called,evFold=-h0;
+    // 10.4.206 — taille d'ouverture : plus gros = défense plus étroite (×(2,2/taille)^0,6), mais plus perdu sur relance.
+    const sizeEv=sz=>{const dd=d*Math.pow(2.2/sz,0.6),tt=dd/3,pn=Math.pow(1-dd/100,pos.behind),p3s=(1-pn)*tt/dd,pcs=1-pn-p3s,pt=(sb?2*sz:2*sz+0.5)+A;return pn*steal+p3s*(-sz)+pcs*(eq*R*pt-sz);};
+    const SIZES=sb?[3,3.5]:[2,2.5,3],sizeOpts=SIZES.map(sz=>({id:"o"+String(sz).replace(".","_"),l:`Relancer · ${fmt(sz)} BB`,ev:sizeEv(sz)}));
+    const bestSize=sizeOpts.slice().sort((a,b)=>b.ev-a.ev)[0];
     return {kind:"open",S,behind:pos.behind,title:"Ouvrir",hero,board:[],
       qs:[["Si vous ouvrez, combien de fois tout le monde se couche-t-il derrière vous ?",pNo],["Si on vous paie, combien de fois votre main gagne-t-elle ?",eq]],table:tableOf(pos.k,{pot:1.5+A}),
       simple:[`${pos.behind>1?`${pos.behind} joueurs parlent après vous`:"Seule la grosse blinde parle après vous"} : ils se couchent tous ${fr10(pNo)}, et vous prenez les blindes.`,
         `Sinon, soit on vous relance et vous jetez votre main (${fr10(p3)}), soit on vous paie (${fr10(pC)}) : votre main gagne alors ${pct(eq)} du temps, ${ip?"et vous parlerez après lui, ce qui aide":"mais vous parlerez en premier, ce qui gêne"}.`,
-        evOpen>evFold?`Au total, ouvrir rapporte plus que se coucher.`:`Au total, ouvrir coûte plus que se coucher : ${pos.behind>=5?"trop de joueurs peuvent se réveiller derrière vous":"votre main joue mal une fois payée"}.`],
+        bestSize.ev>evFold?`Au total, ouvrir rapporte plus que se coucher, et la meilleure taille est ${bestSize.l.split(" · ")[1]} : ${eq>=0.55?"avec une main forte, une relance plus grosse rapporte plus quand on vous paie":"une relance plus petite risque moins quand on vous relance, et vole les blindes presque aussi souvent"}.`:`Au total, ouvrir coûte plus que se coucher : ${pos.behind>=5?"trop de joueurs peuvent se réveiller derrière vous":"votre main joue mal une fois payée"}.`],
       text:`Vous êtes ${pos.l} avec <b>${S} BB</b>. Tout le monde s'est couché avant vous${pos.behind>1?` ; ${pos.behind} joueurs parlent après vous`:" ; seule la grosse blinde parle après vous"}.${anteTxt(A)}`,
       pot:`Pot : ${fmt(1.5+A)} BB · ouverture standard ${fmt(o)} BB`,
-      options:[{id:"fold",l:"Se coucher",ev:evFold},{id:"open",l:`Relancer · ${fmt(o)} BB`,ev:evOpen}],
+      options:[{id:"fold",l:"Se coucher",ev:evFold},...sizeOpts],
       why:(best)=>best==="open"?`Ouvrir rapporte ${sgn(evOpen-evFold)} de plus que se coucher.`:`Ouvrir coûte ${fmt(evFold-evOpen)} BB de plus que se coucher : trop souvent payé ou relancé avec une main qui joue mal.`,
       steps:[
         `<b>L'enjeu</b> : ouvrir à ${fmt(o)} BB pour prendre les blindes (${fmt(steal)} BB${sb?" : celle de la grosse blinde, la vôtre est déjà au pot":""}).`,
@@ -426,8 +430,11 @@
     const potR=shove?2*S+dead:2*b+dead,Rr=shove?1:realize(eqR,ip),contEv=eqR*Rr*potR-b;
     const r4=shove?null:topRange(r0*0.15),eq4=r4?equityVs(hero,[],r4.combos,3000):0,ev4all=eq4*(2*S+dead)-S,ev4=Math.max(-b,ev4all);
     const evRaise=pF*(potB-h0)+p4*ev4+pc*contEv,evFold=-h0;
+    // 10.4.206 — deuxième taille de sur-relance (plus grosse) : il se couche plus (60 %), sur-relance un peu moins (12 %).
+    const b2=shove?0:half(ip?4*o:4.8*o),pF2=0.6,p42=0.12,pc2=1-pF2-p42,contEv2=shove?0:eqR*Rr*(2*b2+dead)-b2,ev42=shove?0:Math.max(-b2,ev4all);
+    const evRaise2=shove?null:pF2*(potB-h0)+p42*ev42+pc2*contEv2;
     const lab=o=>o.l.split(" ·")[0];
-    const opts=[{id:"fold",l:"Se coucher",ev:evFold},{id:"call",l:`Suivre · ${fmt(o-h0)} BB`,ev:evCall},{id:"raise",l:shove?`Tapis · ${S} BB`:`Relancer · ${fmt(b)} BB`,ev:evRaise}];
+    const opts=[{id:"fold",l:"Se coucher",ev:evFold},{id:"call",l:`Suivre · ${fmt(o-h0)} BB`,ev:evCall},{id:"raise",l:shove?`Tapis · ${S} BB`:`Relancer · ${fmt(b)} BB`,ev:evRaise},...(shove?[]:[{id:"raise2",l:`Relancer · ${fmt(b2)} BB`,ev:evRaise2}])];
     const bestOpt=opts.slice().sort((x,y)=>y.ev-x.ev)[0];
     return {kind:"vsopen",S,vk,title:"Face à une relance",hero,board:[],
       qs:[["Contre ses mains d'ouverture, combien de fois votre main gagne-t-elle ?",eqC],[`Si vous ${shove?"faites tapis":"relancez"}, combien de fois se couche-t-il ?`,pF]],table:tableOf(hk,{openK:vk,openBet:o,pot:potB}),
@@ -557,7 +564,8 @@
     if(s.S){s.depth=depthOf(s.S);s.simple=[depthLine(s),...(s.simple||[])];}
     s.stacks=stacksOf(s,seeded(seed^0x5bd1e995));
     const r=seeded(seed^0x9e3779b9),u=r(),w=r();
-    if(!noQuiz&&s.qs&&s.qs.length&&u<0.4){const [q,v,t]=s.qs[Math.floor(w*s.qs.length)];s.quiz=quizOf(q,v,t,lvl);}
+    // 10.4.206 : questions chiffrées plus rares (≈ 1 sur 7), place aux décisions
+    if(!noQuiz&&s.qs&&s.qs.length&&u<0.15){const [q,v,t]=s.qs[Math.floor(w*s.qs.length)];s.quiz=quizOf(q,v,t,lvl);}
     return s;}
   // Entraînement libre : pas deux fois de suite la même famille (« Tout mélanger »), ni la même main de départ dans la série.
   const recent=[];
