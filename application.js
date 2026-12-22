@@ -3962,8 +3962,30 @@ async function bptPronoSeasonTop(season,n=3){
 }
 window.bptPronoSeasonTop=bptPronoSeasonTop;
 window.bptPronoRowPoints=bptPronoRowPoints;
-async function renderBettingRanking(){
-  const panel=document.getElementById('bptBettingRankingPanel');if(!panel)return;
+// 10.4.205 — « 📊 Classements annexes » : choix Pronos / Défis (remplace le bouton « Pronostiqueurs »).
+let bptAnnexKind='pronos';
+function bptOpenAnnex(kind){bptAnnexKind=kind==='defis'?'defis':'pronos';setRankingMode('bets');document.getElementById('rankingBetsModeBtn')?.scrollIntoView({block:'start',behavior:'smooth'});}
+window.bptOpenAnnex=bptOpenAnnex;
+function renderBettingRanking(){
+  const box=document.getElementById('bptBettingRankingPanel');if(!box)return;
+  box.innerHTML=`<div class="bpt-seg bpt-annex-seg" role="tablist" aria-label="Classement annexe"><button type="button" class="${bptAnnexKind==='pronos'?'is-on':''}" data-annex="pronos">🔮 Pronos</button><button type="button" class="${bptAnnexKind==='defis'?'is-on':''}" data-annex="defis">🎯 Défis</button></div><div id="bptAnnexBody"></div>`;
+  box.querySelectorAll('[data-annex]').forEach(b=>b.addEventListener('click',()=>{bptAnnexKind=b.dataset.annex;renderBettingRanking();}));
+  return bptAnnexKind==='defis'?renderDefisRanking():renderPronoRanking();
+}
+async function renderDefisRanking(){
+  const panel=document.getElementById('bptAnnexBody');if(!panel)return;
+  if(isArchiveSeason()&&!isAllSeasons()){panel.innerHTML='<p class="bpt-betting-ranking-note">Les défis ont commencé en décembre 2026 : pas de classement des défis pour cette saison.</p>';return;}
+  panel.innerHTML='<p class="bpt-betting-ranking-note">Chargement…</p>';
+  try{
+    const dbx=window.bptFirebaseDb?.();if(!dbx?.ref){panel.innerHTML='<p class="bpt-betting-ranking-note">Classement des défis indisponible hors connexion.</p>';return;}
+    const all=(await dbx.ref('bpt/online/ecole_defi').once('value')).val()||{},by=new Map();
+    Object.values(all).forEach(day=>Object.values(day||{}).forEach(x=>{if(!x||!x.name)return;const r=by.get(x.name)||{name:x.name,good:0,n:0,perfect:0};r.good+=Number(x.good)||0;r.n++;if(Number(x.good)>=5)r.perfect++;by.set(x.name,r);}));
+    const rows=[...by.values()].sort((a,b)=>b.good-a.good||a.n-b.n||a.name.localeCompare(b.name,'fr')),top=rows[0];
+    panel.innerHTML=`<div class="combined-block-content"><h2>🎯 Classement des défis</h2><p class="bpt-betting-ranking-note">Saison ${esc(seasonDisplayName(CURRENT_SEASON_KEY))} · 1 point par bonne réponse au défi du jour (5 situations), défis rattrapés compris · sans effet sur le championnat.</p>${top?`<div class="bpt-betting-ranking-total"><div><span>🎯 Roi des défis</span><strong>${esc(top.name)}</strong></div><div><span>Bonnes réponses</span><strong>${top.good}</strong></div><div><span>Défis joués</span><strong>${top.n}</strong></div></div>`:''}${rows.length?`<div class="tablewrap"><table class="bpt-betting-table"><thead><tr><th>#</th><th>Joueur</th><th>Bonnes réponses</th><th>Défis</th><th>Moyenne</th><th>5/5</th></tr></thead><tbody>${rows.map((r,i)=>`<tr><td>${i+1}</td><td>${esc(r.name)}</td><td><b>${r.good}</b></td><td>${r.n}</td><td>${(r.good/r.n).toLocaleString('fr-FR',{maximumFractionDigits:1})} / 5</td><td>${r.perfect}</td></tr>`).join('')}</tbody></table></div>`:'<p class="bpt-betting-ranking-note">Personne n’a encore relevé de défi. Rendez-vous dans S’entraîner !</p>'}<p><button type="button" class="bpt-rk-detail-btn" onclick="window.bptEcole?.openDefis?.()">🎯 Relever le défi du jour</button></p></div>`;
+  }catch(e){console.warn('Classement défis',e);panel.innerHTML='<p class="bpt-betting-ranking-note">Impossible de charger le classement des défis.</p>';}
+}
+async function renderPronoRanking(){
+  const panel=document.getElementById('bptAnnexBody');if(!panel)return;
   try{
     const dbx=window.bptFirebaseDb?.();
     if(!dbx?.ref){panel.innerHTML='<p class="bpt-betting-ranking-note">Classement des pronostiqueurs indisponible hors connexion.</p>';return;}
