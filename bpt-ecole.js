@@ -329,10 +329,10 @@
     }
     return null;
   }
-  function genDraw(){
-    const vb=R();if(vb<0.4){const b=vb<0.2?genRiverBluff():genSemiBluff();if(b)return b;}
+  function genDraw(opt={}){
+    const vb=R();if(!opt.street&&vb<0.4){const b=vb<0.2?genRiverBluff():genSemiBluff();if(b)return b;}
     for(let tries=0;tries<400;tries++){
-      const n=R()<0.6?3:4,used=new Set(),take=()=>{let c;do c=pick(DECK);while(used.has(c));used.add(c);return c;};
+      const n=opt.street==="turn"?4:opt.street==="flop"?3:R()<0.6?3:4,used=new Set(),take=()=>{let c;do c=pick(DECK);while(used.has(c));used.add(c);return c;};
       const hero=[take(),take()],board=Array.from({length:n},take);
       if(new Set(board.map(c=>c[0])).size<board.length)continue;            // tableau sans paire
       const me=ev7([...hero,...board]);if(me[0]!==0)continue;              // rien de fait (hauteur)
@@ -511,6 +511,18 @@
   const KINDS=[["open","Ouvrir"],["vsopen","Face à une relance"],["multi","Plusieurs mises"],["push","Tapis ou couché"],["call","Suivre un tapis"],["draw","Tirages"]];
   const KLABEL=Object.fromEntries([["all","Tout mélanger"],...KINDS]);
   const GEN={open:genOpen,vsopen:genVsOpen,multi:genMulti,push:genPush,call:genCall,draw:genDraw};
+  // 10.4.207 — Défi du jour : une décision par étape de la main, dans l'ordre (préflop, préflop face à une mise, flop, turn,
+  // rivière) ; on y retrouve se coucher, suivre, checker, relancer (et sa taille), tapis, mise de continuation, bluff.
+  // aim : vise une bonne réponse « coucher » ou non (sinon le turn serait presque toujours « se coucher »).
+  const bestId=s=>s.options.slice().sort((x,y)=>y.ev-x.ev)[0].id;
+  const aim=(fn,wantFold)=>{let s=null;for(let k=0;k<25;k++){s=fn();if(s&&(bestId(s)==="fold")===wantFold)return s;}return s;};
+  const DEFI_SLOTS=[
+    ["Préflop",()=>{const u=R(),f=R()<0.3;return u<0.65?aim(()=>genOpen({pos:pick(POS).k}),f):aim(genPush,f);}],
+    ["Préflop",()=>{const u=R();return u<0.6?genVsOpen():u<0.85?genMulti():genCall();}],
+    ["Flop",()=>(R()<0.6?genCbet():null)||genSemiBluff()||genDraw({street:"flop"})],
+    ["Turn",()=>aim(()=>genDraw({street:"turn"}),R()<0.5)],
+    ["Rivière",()=>{for(let k=0;k<6;k++){const s=genRiverBluff();if(s)return s;}const s=genDraw({street:"turn"});s.street="Turn";return s;}]];
+  DEFI_SLOTS.forEach(([st,fn],i)=>{GEN["d"+i]=()=>{const s=fn();if(!s.street)s.street=st;return s;};});
   // Meilleure option, deuxième, et verdict : un choix à moins de MARGIN du meilleur compte comme bon (décision limite).
   function verdict(s,id){
     const by=s.options.slice().sort((a,b)=>b.ev-a.ev),best=by[0],second=by[1],mine=s.options.find(o=>o.id===id)||best;
@@ -529,7 +541,7 @@
   const who=()=>{try{return window.bptOnline?.me?.()||localStorage.getItem("bpt_live3_identity_name")||"";}catch(_e){return "";}};
   const lsGet=(k,d)=>{try{const v=JSON.parse(localStorage.getItem(k)||"null");return v==null?d:v;}catch(_e){return d;}};
   const lsSet=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v));}catch(_e){}};
-  const statKey=()=>"bpt_ecole_stats_"+who(),errKey=()=>"bpt_ecole_err2_"+who(),defiKey=()=>"bpt_ecole_defi_"+who();
+  const statKey=()=>"bpt_ecole_stats_"+who(),errKey=()=>"bpt_ecole_err2_"+who(),defiKey=()=>"bpt_ecole_defi2_"+who();   // 10.4.207 : remise à zéro des défis (nouvelle clé)
   const loadStats=()=>lsGet(statKey(),{})||{};
   const lvlKey=()=>"bpt_ecole_lvl_"+who();
   const lvlState=()=>{const v=lsGet(lvlKey(),null)||{};const fb=Number((board||[]).find(x=>x.name===who())?.lvl)||0;
@@ -560,7 +572,7 @@
     const vals=[c,...pickD].sort((a,b)=>a-b),lab=x=>type==="n"?`${Math.round(x)} cartes`:`${Math.round(x*100)} %`;
     return {q,choices:vals.map((x,i)=>({id:"q"+i,l:lab(x)})),correct:"q"+vals.indexOf(c),answer:lab(c)};
   }
-  function make(k,seed,lvl=2,noQuiz=false){const s=withSeed(seed,()=>GEN[k]());s.kind=k;s.seed=seed;s.lvl=lvl;
+  function make(k,seed,lvl=2,noQuiz=false){const s=withSeed(seed,()=>GEN[k]());if(!s.street)s.kind=k;else s.title=`${s.street} · ${s.title}`;s.seed=seed;s.lvl=lvl;
     if(s.S){s.depth=depthOf(s.S);s.simple=[depthLine(s),...(s.simple||[])];}
     s.stacks=stacksOf(s,seeded(seed^0x5bd1e995));
     const r=seeded(seed^0x9e3779b9),u=r(),w=r();
@@ -587,7 +599,7 @@
   // Défi du jour : 5 situations, une de chaque famille, les mêmes pour tout le club (graine = date). Un seul essai.
   // 10.4.200 — défis rattrapables : le défi du jour et ceux des 5 jours précédents (pas avant le lancement, le 21/12/2026)
   // restent jouables, un seul essai chacun ; le résultat est rangé à la date du défi.
-  const DEFI_START="2026-12-21",DEFI_LATE=5;
+  const DEFI_START="2026-12-22",DEFI_LATE=5;   // 10.4.207 : défis remis à zéro, nouvelle formule dès le 22/12
   const dayStr=d=>`${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,"0")}-${String(d.getDate()).padStart(2,"0")}`;
   const defiDays=()=>{const out=[],d=new Date();for(let k=0;k<=DEFI_LATE;k++){const x=new Date(d.getFullYear(),d.getMonth(),d.getDate()-k),s=dayStr(x);if(s>=DEFI_START)out.push(s);}return out;};
   const dayLabel=s=>{const [y,m,d]=s.split("-").map(Number);return new Date(y,m-1,d).toLocaleDateString("fr-FR",{weekday:"long",day:"numeric",month:"short"});};
@@ -605,8 +617,8 @@
     return ["♠ ♥  *DÉFIS BPT DE LA SEMAINE*  ♦ ♣","",`Semaine du ${weekLabel()} · 5 situations par jour`,"",...(rows.length?rows:["Personne n’a encore relevé de défi."]),"","➜ *Un défi manqué se rattrape pendant 5 jours*","➜ *À toi de jouer dans l’appli BPT* (S’entraîner) :","https://fracalemou.github.io/bpt/"].join("\n");
   }
   function shareWeek(){const url="https://wa.me/?text="+encodeURIComponent(weekText());const w=window.open(url,"_blank","noopener");if(!w)location.href=url;}                                   // défi en cours ; mes défis faits (Firebase), par date
-  function defiSituation(i,date=defiDate||today()){const base=hash("bpt-defi-"+date),order=withSeed(base,()=>KINDS.map(x=>x[0]).sort(()=>R()-0.5));
-    return generate(order[i],a=>(base+i*7919+a*104729)>>>0);}
+  function defiSituation(i,date=defiDate||today()){const base=hash("bpt-defi-"+date);
+    return generate("d"+i,a=>(base+i*7919+a*104729)>>>0,2,true);}
   function defiAll(){let v=lsGet(defiKey(),null)||{};if(v.date&&!v.days)v={days:{[v.date]:{i:v.i,good:v.good,done:v.done}}};return v.days?v:{days:{}};}
   const defiState=(date=today())=>{const l=defiAll().days[date],f=myDefi[date];
     if(f)return {date,i:DEFI_N,good:f.good,done:true};return l?{date,i:l.i||0,good:l.good||0,done:!!l.done}:{date,i:0,good:0,done:false};};
