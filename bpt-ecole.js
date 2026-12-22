@@ -818,6 +818,9 @@
     if(rk){const b=rk.querySelector(".bpt-new-badge");if(on&&!b)rk.insertAdjacentHTML("beforeend",' <span class="bpt-new-badge">NOUVEAU</span>');if(!on&&b)b.remove();}
   }
   function open(){mount();if(typeof window.showView==="function")window.showView("ecole");}
+  // 10.4.204 — « 🎯 Détail des défis » depuis le Classement BPT : S'entraîner, sur les défis de la semaine.
+  function openDefis(){const nav=document.querySelector('nav#nav button[data-view="ecole"]');if(nav)nav.click();else open();
+    let n=0;const t=setInterval(()=>{const w=root?.querySelector(".bpt-ec-week");if(w&&weekBoard!==null){clearInterval(t);w.scrollIntoView({block:"start",behavior:"smooth"});}else if(++n>40)clearInterval(t);},150);}
   if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",()=>{mount();markNew();});else{mount();markNew();}
-  window.bptEcole={open,renderBoard,_test:{ev7,equityVs,ensureRanking,topRange,genPush,genCall,genDraw,genOpen,genVsOpen,verdict,outsOf,make,quizOf,weekText,genRiverBluff,genSemiBluff,genCbet,get level(){return level;},genMulti,equityMulti,defiSituation,get ranking(){return ranking;}}};
+  window.bptEcole={open,openDefis,renderBoard,_test:{ev7,equityVs,ensureRanking,topRange,genPush,genCall,genDraw,genOpen,genVsOpen,verdict,outsOf,make,quizOf,weekText,genRiverBluff,genSemiBluff,genCbet,get level(){return level;},genMulti,equityMulti,defiSituation,get ranking(){return ranking;}}};
 })();

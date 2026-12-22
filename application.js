@@ -5257,6 +5257,35 @@ function renderRankingRace(){
 let bptRaceResizeTimer=null;
 window.addEventListener("resize",()=>{clearTimeout(bptRaceResizeTimer);bptRaceResizeTimer=setTimeout(()=>{if($("rankingRace")?.offsetParent)renderRankingRace();},200);},{passive:true});
 
+// 10.4.204 — Classement BPT : points de pronos et bonnes réponses aux défis de la saison sous chaque nom (sans effet sur
+// le championnat), badges « Devin » et « Roi des défis », boutons de détail. Saison en cours seulement.
+let bptRkExtras=null,bptRkExtrasAt=0,bptRkExtrasLoading=null;
+async function bptLoadRankingExtras(){
+  const dbx=window.bptFirebaseDb?.();if(!dbx?.ref)return null;
+  const pr=await bptPronoSeasonTop(CURRENT_SEASON_KEY,999),pronos=new Map(pr.map(x=>[x.name,x.points]));
+  const defis=new Map();
+  try{const all=(await dbx.ref('bpt/online/ecole_defi').once('value')).val()||{};
+    Object.values(all).forEach(day=>Object.values(day||{}).forEach(x=>{if(x&&x.name)defis.set(x.name,(defis.get(x.name)||0)+(Number(x.good)||0));}));}catch(_e){}
+  const top=m=>{let b=null;m.forEach((v,k)=>{if(v>0&&(!b||v>b[1]))b=[k,v];});return b?b[0]:null;};
+  return {pronos,defis,devin:top(pronos),roi:top(defis)};
+}
+function bptRkExtraHtml(name,x){
+  const p=x.pronos.get(name),d=x.defis.get(name),parts=[];
+  if(p)parts.push(`<span title="Points de pronos de la saison">🔮 ${bptFmtPts(p)}</span>`);
+  if(d)parts.push(`<span title="Bonnes réponses aux défis de la saison">🎯 ${d}</span>`);
+  if(name===x.devin)parts.push('<span class="bpt-rk-badge">Devin</span>');
+  if(name===x.roi)parts.push('<span class="bpt-rk-badge is-defi">Roi des défis</span>');
+  return parts.join(' ');
+}
+function bptFillRankingExtras(){
+  const on=!isArchiveSeason()&&!(typeof isAllSeasons==='function'&&isAllSeasons());
+  const box=$("bptRkDetails");if(box)box.hidden=!on;
+  if(!on)return;
+  const apply=()=>{if(!bptRkExtras)return;document.querySelectorAll('#rankingBody [data-rk-extra]').forEach(el=>{el.innerHTML=bptRkExtraHtml(decodeURIComponent(el.dataset.rkExtra),bptRkExtras);});};
+  if(bptRkExtras&&Date.now()-bptRkExtrasAt<60000){apply();return;}
+  apply();
+  if(!bptRkExtrasLoading)bptRkExtrasLoading=bptLoadRankingExtras().then(x=>{if(x){bptRkExtras=x;bptRkExtrasAt=Date.now();}apply();}).catch(()=>{}).finally(()=>{bptRkExtrasLoading=null;});
+}
 function renderRanking(){
   renderCareerRatioSummary();
   renderRankingRace();
@@ -5276,7 +5305,7 @@ function renderRanking(){
   }
   $("rankingBody").innerHTML=displayRows.map(s=>`<tr class="${s.rank===1?"rank1":s.rank===2?"rank2":s.rank===3?"rank3":""}${sortVal?" has-sortval":""}">
     <td data-label="Clt"><span class="bpt-rk-clt">${medalForRank(s.rank)} ${s.rank}</span>${sortVal?`<span class="bpt-rk-sortpos">${sortPos.get(s.name)}</span>`:""}</td>
-    <td data-label="Joueur">${playerNameHtml(s.name,{button:true,buttonClass:"ranking-player-link",breakName:!document.documentElement.classList.contains("bpt-mobile-device"),avatar:false,onclick:`openPlayerProfile(decodeURIComponent('${encodeURIComponent(s.name)}'))`})}</td>
+    <td data-label="Joueur">${playerNameHtml(s.name,{button:true,buttonClass:"ranking-player-link",breakName:!document.documentElement.classList.contains("bpt-mobile-device"),avatar:false,onclick:`openPlayerProfile(decodeURIComponent('${encodeURIComponent(s.name)}'))`})}<span class="bpt-rk-extra" data-rk-extra="${encodeURIComponent(s.name)}"></span></td>
     <td data-label="Points"><b>${num(s.points,0)}</b>${sortVal?bptRankingSortValueHtml(s):""}</td>
     <td data-label="Évolution">${s.progress===null
       ? (isArchiveSeason()?"—":'<span class="progress-new">Nouveau</span>')
@@ -5307,6 +5336,7 @@ function renderRanking(){
         st("Bourreau",k?`${playerNameHtml(k.name,{avatar:false})} · ${k.count}`:"—",true),st("Victime",v?`${playerNameHtml(v.name,{avatar:false})} · ${v.count}`:"—",true)].join("");
     })()}</td>
   </tr>`).join("");
+  bptFillRankingExtras();
 }
 
 // 10.4.37 — Classement téléphone en liste compacte : un appui sur une ligne déplie / replie ses stats.

@@ -417,3 +417,12 @@ html.bpt-mobile-device .bpt-ec-flat.is-answered .bpt-ec-why{font-size:13px;line-
 .bpt-ec-focus .is-l{font-weight:900;font-size:15.5px;color:#ff8a7a}
 .bpt-ec-focus small{opacity:.9}
 .bpt-ec-focus.is-end{margin:0}
+
+/* 10.4.204 — Classement BPT : pronos et défis sous le nom, boutons de détail */
+.bpt-rk-extra{display:flex;flex-wrap:wrap;gap:4px 8px;margin-top:2px;font-size:12px;font-weight:700;color:#cfd6ea}
+.bpt-rk-extra:empty{display:none}
+.bpt-rk-badge{padding:0 6px;border-radius:999px;background:rgba(157,124,255,.22);color:#c9b8ff;font-size:11px}
+.bpt-rk-badge.is-defi{background:rgba(242,200,83,.18);color:#f2c853}
+.bpt-rk-details{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:0 0 10px}
+.bpt-rk-details>span{flex:1 1 100%;font-size:12.5px;opacity:.8}
+.bpt-rk-detail-btn{flex:1 1 0;padding:8px 10px;border-radius:10px;font-weight:800;background:rgba(11,18,38,.6)!important;border:1px solid rgba(242,200,83,.5)!important;color:#f2c853!important}
