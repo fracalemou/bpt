@@ -551,7 +551,9 @@
         ${late.map(x=>`<button type="button" data-ec-defi="${x.date}"><span>${esc(dayLabel(x.date))}</span><span>${x.i?`reprendre ${x.i} / ${DEFI_N} ›`:"Rattraper ›"}</span></button>`).join("")}</div>`:""}
       <p class="bpt-ec-note">${done===null?"…":done?`${done} joueur${done>1?"s l'ont":" l'a"} fait · meilleur score ${top.good}/${DEFI_N} (${fn(top.name)})`:"Personne ne l'a encore fait aujourd'hui."}</p></section>`;
     const ks=KINDS.map(([k,l])=>{const x=st.kinds?.[k];return {k,l,n:x?.n||0,r:x&&x.n?x.good/x.n:null};});
-    const weak=ks.filter(x=>x.n>=5).sort((a,b)=>a.r-b.r)[0];
+    const weak=ks.filter(x=>x.n>=5).sort((a,b)=>a.r-b.r)[0],wk=weakOf(st);
+    const focus=wk?`<button type="button" class="bpt-ec-focus" data-ec-kind="${wk.k}"><span class="is-l">🎯 Travailler mon point faible</span><small><b>${esc(wk.l)}</b> · ${Math.round(100*wk.r)} % de bonnes décisions · série de ${SERIES}</small></button>`
+      :`<p class="bpt-ec-note">🎯 Votre point faible apparaîtra ici après 5 décisions dans une famille.</p>`;
     const tile=x=>`<button type="button" class="bpt-ec-kind${weak&&x.k===weak.k&&weak.r<0.7?" is-weak":""}" data-ec-kind="${x.k}">
       <span class="is-l">${esc(x.l)}</span><b>${x.r===null?"—":Math.round(100*x.r)+" %"}</b>
       <span class="bpt-ec-bar"><i style="width:${x.r===null?0:Math.round(100*x.r)}%"></i></span>
@@ -560,7 +562,7 @@
     const lvls=`<div class="bpt-ec-lvls" role="group" aria-label="Niveau de difficulté">${[1,2,3].map(i=>`<button type="button" data-ec-lvl="${i}" class="${i===lv.cur?"is-on":""}${i>lv.max?" is-locked":""}"${i>lv.max?" disabled":""}>${i>lv.max?"🔒 ":""}${LEVELS[i].l}</button>`).join("")}</div>
       <p class="bpt-ec-note">${lv.max<3?`Réussissez une série à ${UNLOCK}/${SERIES} ou plus pour débloquer « ${LEVELS[lv.max+1].l} ».`:"Tous les niveaux sont débloqués."}</p>`;
     const rapid=`<button type="button" class="bpt-ec-rapid" data-ec-rapid><span class="is-l">⚡ Mode rapide</span><small>Tapis ou couché · ${RAPID_S} secondes par décision · série de ${SERIES}${st.bestRapid?` · record ${st.bestRapid}/${SERIES}`:""}</small></button>`;
-    const free=`<section class="bpt-ec-sec"><div class="bpt-ec-sh"><h2>Entraînement libre</h2><span>${st.n?`${Math.round(100*st.good/st.n)} % sur ${st.n} décisions`:"vos bonnes décisions"}</span></div>${lvls}
+    const free=`<section class="bpt-ec-sec"><div class="bpt-ec-sh"><h2>Entraînement libre</h2><span>${st.n?`${Math.round(100*st.good/st.n)} % sur ${st.n} décisions`:"vos bonnes décisions"}</span></div>${focus}${lvls}
       <div class="bpt-ec-kinds">${ks.map(tile).join("")}<button type="button" class="bpt-ec-kind is-all" data-ec-kind="all"><span class="is-l">Tout mélanger</span><small>série de ${SERIES}${st.best?` · record ${st.best}/${SERIES}`:""}</small></button></div>${rapid}</section>`;
     // 10.4.200 : « À revoir » retiré (liste des erreurs) à la demande du club.
     let club=`<p class="bpt-ec-wait">Chargement du classement…</p>`;
@@ -593,10 +595,15 @@
       <p class="bpt-ec-hyp">Score = part de bonnes décisions (une décision limite compte comme bonne). Classement à partir de ${MIN_RANKED} décisions ; à égalité, le plus de décisions devant.</p>`;
   }
   const total=()=>run==="defi"?DEFI_N:run==="review"?1:SERIES;
+  // 10.4.201 — point faible : la famille la moins réussie (au moins 5 décisions, moins de 70 %).
+  function weakOf(st){const w=KINDS.map(([k,l])=>{const x=st.kinds?.[k];return {k,l,n:x?.n||0,r:x&&x.n?x.good/x.n:1};}).filter(x=>x.n>=5).sort((a,b)=>a.r-b.r)[0];
+    return w&&w.r<0.7?w:null;}
   function endHtml(st,N){
     const rec=run==="free"&&st.best?` · record ${st.best} / ${SERIES}`:run==="rapid"&&st.bestRapid?` · record ${st.bestRapid} / ${SERIES}`:"";
     const up=run==="free"&&unlocked?`<br>🎉 Niveau <b>${LEVELS[unlocked].l}</b> débloqué !`:"";
-    return `<p class="bpt-ec-end">${run==="defi"?"Défi terminé":"Série terminée"} : <b>${score.good} / ${N}</b>${rec}${up}</p>`;
+    const wk=weakOf(st),again=wk&&!(run==="free"&&kind===wk.k);
+    return `<p class="bpt-ec-end">${run==="defi"?"Défi terminé":"Série terminée"} : <b>${score.good} / ${N}</b>${rec}${up}</p>`
+      +(again?`<button type="button" class="bpt-ec-focus is-end" data-ec-kind="${wk.k}"><span class="is-l">🎯 Travailler mon point faible</span><small><b>${esc(wk.l)}</b> · ${Math.round(100*wk.r)} %</small></button>`:"");
   }
   function playHtml(){
     const s=cur,st=loadStats(),N=total();

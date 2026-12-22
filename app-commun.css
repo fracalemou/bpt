@@ -411,3 +411,9 @@ html.bpt-mobile-device .bpt-ec-flat.is-answered .bpt-ec-why{font-size:13px;line-
 .bpt-ec-timer>span{position:relative;display:block;text-align:center;font-weight:900;line-height:26px;color:#0b1226}
 .bpt-ec-lv{font-style:normal;font-size:11px;font-weight:800;padding:2px 7px;border-radius:999px;background:rgba(242,200,83,.18);color:#f2c853;margin-left:6px;white-space:nowrap}
 .bpt-ec-wa{width:100%;margin-top:8px;padding:10px;border-radius:10px;font-weight:800;background:#25d366!important;color:#06240f!important;border:0!important}
+
+/* 10.4.201 — point faible → série ciblée */
+.bpt-ec-focus{display:grid;gap:2px;width:100%;margin:2px 0 8px;padding:11px 14px;border-radius:12px;text-align:left;background:rgba(255,138,122,.12)!important;border:1px solid #ff8a7a!important;color:inherit!important}
+.bpt-ec-focus .is-l{font-weight:900;font-size:15.5px;color:#ff8a7a}
+.bpt-ec-focus small{opacity:.9}
+.bpt-ec-focus.is-end{margin:0}
