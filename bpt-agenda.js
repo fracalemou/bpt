@@ -580,6 +580,12 @@
     const pick=iso=>events.find(e=>e.date===iso&&modeOf(e)==='table')||events.find(e=>e.date===iso);
     return pick(t)||pick(yIso)||null;
   }
+  // 10.4.209 — Parties prévues aujourd'hui et pas encore jouées, avec leurs inscrits : proposées à l'étape 1 du Live.
+  function todayPlans(){
+    const t=todayIso(),list=events.filter(e=>e.date===t);if(!list.length)return [];
+    const liveDone=playedGames().some(g=>g.date===t&&!/en ligne/i.test(g.location));
+    return list.filter(e=>modeOf(e)==='online'||!liveDone).map(e=>({id:e.id,mode:modeOf(e),time:e.time?timeLabel(e.time):'',location:e.location||'',startStack:e.startStack,targetHours:e.targetHours,present:grouped(e).present}));
+  }
   function setValue(id,v){const el=$(id);if(!el||v==null||v==='')return;if(el.tagName==='SELECT'&&![...el.options].some(o=>o.value===String(v)))return;el.value=String(v);el.dispatchEvent(new Event('input',{bubbles:true}));el.dispatchEvent(new Event('change',{bubbles:true}));}
   function prefillLive(){
     if(!$('live3')?.classList.contains('active'))return;
@@ -587,15 +593,21 @@
     const e=liveTodayEvent();if(!e)return;
     const key='bpt_agenda_prefill_'+e.id;
     try{if(sessionStorage.getItem(key))return;}catch(_e){}
+    fillLive(e);
+  }
+  // Remplit la préparation du Live avec une partie de l'agenda ; faux si la liste des joueurs n'est pas encore prête.
+  function fillLive(e){
+    const key='bpt_agenda_prefill_'+e.id;
     const boxes=[...document.querySelectorAll('#live3PlayerPicker input[type="checkbox"]')];
-    if(!boxes.length)return; // liste pas encore prête
+    if(!boxes.length)return false; // liste pas encore prête
     // Partie prévue en ligne : l'étape 1 du Live s'ouvre sur « En ligne ».
     try{sessionStorage.setItem('bpt_live_mode',e.mode==='online'?'online':'table');}catch(_e){}
-    setValue('live3Location',e.mode==='online'?'':e.location);setValue('live3Date',e.date);setValue('live3Stack',e.startStack);setValue('live3TargetHours',e.targetHours);
+    setValue('live3Location',e.mode==='online'?'':e.location);setValue('live3Date',e.date);setValue('live3Stack',e.startStack);setValue('live3TargetHours',e.targetHours);if(e.mode==='online')setValue('live3StructureMode','adaptive'); // réglage par défaut en ligne
     const present=new Set(grouped(e).present.map(norm));
     boxes.forEach(cb=>{const on=present.has(norm(cb.value));if(cb.checked!==on){cb.checked=on;cb.dispatchEvent(new Event('change',{bubbles:true}));}});
     try{sessionStorage.setItem(key,'1');}catch(_e){}
     window.dispatchEvent(new Event('resize')); // redessine l'écran de préparation
+    return true;
   }
 
   function bind(){
@@ -610,6 +622,6 @@
     connect();
   }
 
-  window.BPTAgenda={render,openAgenda,events:()=>events.slice(),grouped,nextInvite,nextEvent,liveTodayEvent,pronosOf,pronoCandidates,pronoLocked,setProno};
+  window.BPTAgenda={render,openAgenda,events:()=>events.slice(),grouped,nextInvite,nextEvent,liveTodayEvent,todayPlans,fillLive:id=>{const e=events.find(x=>x.id===id);return !!e&&fillLive(e);},pronosOf,pronoCandidates,pronoLocked,setProno};
   document.readyState==='loading'?document.addEventListener('DOMContentLoaded',bind,{once:true}):bind();
 })();

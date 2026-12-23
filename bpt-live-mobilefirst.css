@@ -538,3 +538,6 @@ body.bpt-live-landscape-open.b466-live-active:not(.spectator-live-open):has(#liv
 #bptLandscapeLive .bptll-online-row .bptll-btn{flex:0 0 auto;width:auto;padding:0 16px}
 #bptLandscapeLive .bptll-check{display:flex !important;align-items:center;gap:8px;font-weight:700;color:var(--bpt-text,#eef2fb)}
 #bptLandscapeLive .bptll-check input{width:20px;height:20px;margin:0;accent-color:var(--bpt-gold,#f2c853)}
+/* 10.4.209 — Partie de l'agenda prévue aujourd'hui : texte puis bouton sur téléphone étroit */
+#bptLandscapeLive .bptll-planned small{white-space:normal}
+@media (max-width:600px){#bptLandscapeLive .bptll-planned{flex-wrap:wrap}#bptLandscapeLive .bptll-planned span,#bptLandscapeLive .bptll-planned .bptll-btn{flex:1 1 100%}}

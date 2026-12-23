@@ -83,11 +83,44 @@
   }
   document.addEventListener('bpt-online-tables',paintOnlineBanner);
 
+  // 10.4.209 — Partie prévue aujourd'hui dans l'agenda : la créer avec les joueurs déjà inscrits (« présents »).
+  // En ligne : salle d'attente avec leurs places réservées, lancement manuel par l'organisateur.
+  // En live : étape 2, joueurs déjà cochés. Rien n'est proposé si une partie en ligne existe ou a déjà été jouée.
+  function paintPlanned(){
+    const box=$('bptllPlanned');if(!box)return;
+    const ol=window.bptOnline,busy=!!ol?.active?.();
+    const plans=(window.BPTAgenda?.todayPlans?.()||[]).filter(p=>p.mode!=='online'||(ol&&!busy&&!ol.playedPlan(p.id)));
+    const sig=JSON.stringify(plans);if(box.dataset.sig===sig)return;box.dataset.sig=sig;
+    box.hidden=!plans.length;
+    box.replaceChildren(...plans.map(p=>{
+      const online=p.mode==='online',n=p.present.length,row=document.createElement('div');row.className='bptll-online-row bptll-planned';
+      const txt=document.createElement('span');txt.innerHTML='<b></b><small></small>';
+      txt.querySelector('b').textContent=`📅 Partie prévue aujourd’hui · ${online?'💻 En ligne':'🃏 '+(p.location||'En live')}${p.time?' · '+p.time:''}`;
+      txt.querySelector('small').textContent=n?`${n} inscrit${n>1?'s':''} : ${p.present.map(x=>x.split(' ')[0]).join(', ')}`:'Aucun inscrit pour l’instant';
+      const label=n?`Créer avec ${n>1?`les ${n} inscrits`:'l’inscrit'} →`:'Créer la partie →';
+      const b=button(label,true,async()=>{
+        if(!online){
+          try{sessionStorage.setItem(MODE_KEY,'table')}catch(_e){}
+          if(!window.BPTAgenda.fillLive(p.id)){alert('La liste des joueurs se charge encore : réessayez dans un instant.');return;}
+          step=2;render(true);return;
+        }
+        if(b.disabled)return;b.disabled=true;b.textContent='Création…';
+        try{await ol.create({title:'',startStack:p.startStack,targetHours:p.targetHours,adaptive:true,
+          counts:!!document.querySelector('#bptllBody .bptll-check input')?.checked,players:p.present,planId:p.id});}
+        catch(e){alert('Création impossible : '+(e?.message||e));}
+        finally{b.disabled=false;b.textContent=label;}
+      });
+      row.append(txt,b);return row;
+    }));
+  }
+  setInterval(()=>{if(activeView())paintPlanned();},1500);
+
   function renderStep1(){
     ensure().querySelector('.bptll-shell')?.classList.remove('is-spectator-step');
     title('PRÉPARATION','Paramètres de la partie',1);
     const l=legacy(),body=$('bptllBody'),mode=liveMode(),online=mode==='online';
     const banner=document.createElement('div');banner.id='bptllOnlineBanner';banner.className='bptll-online-banner';banner.hidden=true;
+    const planned=document.createElement('div');planned.id='bptllPlanned';planned.className='bptll-online-banner';planned.hidden=true;
     const modes=document.createElement('div');modes.className='bptll-mode';modes.setAttribute('role','radiogroup');modes.setAttribute('aria-label','Type de partie');
     [['table','🃏 En live','Cartes réelles, chrono et suivi'],['online','💻 En ligne','Chacun joue sur son appareil']].forEach(([id,label,sub])=>{
       const b=document.createElement('button');b.type='button';b.className='bptll-mode-btn'+(mode===id?' is-active':'');
@@ -119,8 +152,8 @@
       counts=document.createElement('input');counts.type='checkbox';
       wrap.append(counts,document.createTextNode(' Compter au championnat'));form.append(wrap);
     }
-    body.replaceChildren(banner,modes,form);
-    paintOnlineBanner();
+    body.replaceChildren(banner,planned,modes,form);
+    paintOnlineBanner();paintPlanned();
     footer([
       button('← Retour',false,()=>{if(typeof window.showView==='function')window.showView('dashboard');}), // 10.4.33 : quitter la préparation
       online

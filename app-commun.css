@@ -429,3 +429,6 @@ html.bpt-mobile-device .bpt-ec-flat.is-answered .bpt-ec-why{font-size:13px;line-
 
 /* 10.4.205 — classements annexes : Pronos / Défis */
 .bpt-annex-seg{margin:0 0 10px}
+
+/* 10.4.209 — Partie en ligne : question à l’ouverture du lien et absents au lancement (texte puis boutons) */
+.bpt-ol-req.is-launch{flex-wrap:wrap}.bpt-ol-req.is-launch span{flex:1 1 100%}.bpt-ol-req.is-launch button{flex:1 1 auto}

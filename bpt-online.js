@@ -118,6 +118,10 @@
     const table={id,name:String(form.title||"").trim()||"Partie en ligne",host:name,createdAt:srvNow(),status:"waiting",
       countsForChampionship:!!form.counts,adaptive:form.adaptive!==false,maxSeats,startStack,targetHours,levelSeconds:st.levelSeconds,levels:st.levels,levelIndex:0,
       seats:{0:{name,stack:startStack,joinedAt:srvNow()}}};
+    // 10.4.209 : partie créée depuis l'agenda, places réservées aux joueurs déjà inscrits (absents signalés au lancement).
+    const norm=x=>String(x||"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().trim(),taken=new Set([norm(name)]);
+    (form.players||[]).forEach(p=>{const n=seatsOf(table).length;if(!p||taken.has(norm(p))||n>=MAX_REG)return;taken.add(norm(p));table.seats[n]={name:p,stack:startStack,joinedAt:srvNow()};});
+    if(form.planId)table.planId=form.planId;
     const r=await db();
     await r.ref(`${ROOT}/${id}`).set(table);
     // Réservation atomique : refusée si une autre partie de moins de 12 h figure déjà dans l'index (création simultanée).
@@ -125,7 +129,7 @@
     const res=await r.ref(RUN_ROOT).transaction(v=>{v=v||{};
       const e=Object.entries(v).find(([k,x])=>k!==id&&x&&srvNow()-Number(x.at||0)<12*3600*1000);
       if(e){other={id:e[0],...e[1]};return;}
-      v[id]={state:"waiting",name:table.name,host:name,n:1,players:name,at:srvNow()};return v;});
+      v[id]={state:"waiting",name:table.name,host:name,n:seatsOf(table).length,players:seatsOf(table).map(x=>x.name).join("|"),at:srvNow()};return v;});
     if(!res.committed){
       await r.ref(`${ROOT}/${id}`).remove().catch(()=>{});
       if(other){alert(busyMsg(other));openId=other.id;render();}
@@ -192,10 +196,34 @@
   // Tables en préparation : nom, hôte et nombre d'inscrits dans l'index léger (encart « Rejoindre » de l'accueil).
   async function setWaiting(id){try{const t=tables[id];if(!t||t.status!=="waiting")return;
     await (await db()).ref(`${RUN_ROOT}/${id}`).set({state:"waiting",name:t.name,host:t.host,n:seatsOf(t).length,players:seatsOf(t).map(x=>x.name).join("|"),at:srvNow()});}catch(_e){}}
-  async function start(id){
+  // 10.4.209 : inscrits qui ne sont pas devant la table (appli fermée, autre écran). Le 22/12, trois inscrits repartis
+  // aussitôt après leur inscription ont été joués automatiquement toute la soirée : l'organisateur choisit au lancement.
+  let launchAsk="",linkAsk="";
+  const missingPlayers=t=>seatsOf(t).filter(s=>!s.bot&&s.name!==me()&&!seenRecently(t,s.name));
+  function askStart(id){
+    const t=tables[id];if(!t)return;
+    if(!missingPlayers(t).length){start(id);return;}
+    launchAsk=id;render();
+  }
+  function launchHtml(t){
+    if(launchAsk!==t.id||t.status!=="waiting"||t.host!==me())return "";
+    const m=missingPlayers(t);if(!m.length)return "";
+    const names=m.map(s=>esc(s.name.split(" ")[0])),list=names.length>1?names.slice(0,-1).join(", ")+" et "+names[names.length-1]:names[0],many=m.length>1;
+    const canDrop=seatsOf(t).length-m.length>=2;
+    return `<div class="bpt-ol-req is-launch"><span><b>${list}</b> ${many?"ne sont pas devant la table":"n’est pas devant la table"}. ${canDrop?`${many?"Retirés, ils pourront":"Retiré, ce joueur pourra"} demander à rejoindre en cours de partie.`:"Il faut au moins 2 joueurs présents pour lancer sans les absents."}</span>${canDrop?`<button type="button" class="is-ok" data-ol-launch="drop">Retirer et lancer</button>`:""}<button type="button" data-ol-launch="keep">Garder et lancer</button><button type="button" data-ol-launch="wait">Attendre</button></div>`;
+  }
+  function launchAnswer(id,choice){
+    const drop=choice==="drop"&&tables[id]?missingPlayers(tables[id]).map(s=>s.name):[];
+    launchAsk="";render();if(choice!=="wait")start(id,drop);
+  }
+  async function start(id,drop=[]){
+    let dropped=[];
     // Lancement : tirage au sort des places et structure calculée sur le nombre réel de joueurs.
     const started=await tx(id,t=>{
-      const players=seatsOf(t);
+      // Un absent revenu entre la question et le lancement garde sa place.
+      const gone=p=>drop.includes(p.name)&&!seenRecently(t,p.name);
+      dropped=seatsOf(t).filter(gone).map(p=>p.name);
+      const players=seatsOf(t).filter(p=>!gone(p));
       if(t.status!=="waiting"||t.host!==me()||players.length<2)return false;
       if(hasBots(t))t.countsForChampionship=false;
       for(let i=players.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[players[i],players[j]]=[players[j],players[i]];}
@@ -215,7 +243,7 @@
       }else{t.seats={};players.forEach((p,i)=>{t.seats[i]=seat(p);});t.maxSeats=players.length;}
       dealHand(t);
     });
-    if(started){setRunning(id,true);ensureTables(id);}
+    if(started){setRunning(id,true);ensureTables(id);if(dropped.length)plog(id,"organisation","absents retirés au lancement : "+dropped.join(", "));}
   }
   // Tables 2, 3… créées d'après la racine (graines t.tour.seed), relancé par le pilote de la table 1 tant qu'il en manque.
   let ensuring=false;
@@ -354,6 +382,7 @@
     t.hand={no:(Number(t.hand?.no)||0)+1,level,dealer,sb,bb,deck:deck.join(","),hole,board:"",street:"preflop",at:srvNow(),
       bets:{},contrib:{},folded:{},allin:{},acted:{},currentBet:Number(lv.bb)||50,minRaise:Number(lv.bb)||50,result:null,showdown:false,...(skip!==null?{waiting:skip}:{})};
     t.levelIndex=level;
+    t.blindCost=Math.round((Number(t.blindCost)||0)+((Number(lv.sb)||25)+(Number(lv.bb)||50))/list.length); // part de blindes d'un joueur, voir lateStack
     try{adaptLevels(t);}catch(_e){}
     commit(t,sb,Number(lv.sb)||25);commit(t,bb,Number(lv.bb)||50);
     t.hand.last={i:bb,txt:`Blindes ${fmt(lv.sb)} / ${fmt(lv.bb)}`};logAct(t.hand);
@@ -567,6 +596,13 @@
     return tourTables(t).filter(x=>x.status==="running"&&!x.closing&&alive(x)<MAX_PLAYERS&&seatCandidates(x).length)
       .sort((a,b)=>alive(a)-alive(b)||(a.tour?.no||1)-(b.tour?.no||1))[0]||null;
   }
+  // 10.4.209 — Tapis d'un joueur qui arrive en cours de partie : tapis de départ moins les blindes manquées (t.blindCost :
+  // à chaque main, blindes du niveau ÷ joueurs à la table), au moins 10 grosses blindes, jamais plus que le départ.
+  const LATE_MIN_BB=10;
+  function lateStack(t){
+    const start=Number(t?.startStack)||20000,bb=Number(t?.levels?.[levelAt(t).index]?.bb)||50;
+    return Math.min(start,Math.ceil(Math.max(start-(Number(t.blindCost)||0),LATE_MIN_BB*bb)/100)*100);
+  }
   async function requestJoin(id){
     const name=me();if(!name)return;const t0=tables[id];if(!t0)return;
     if(inTour(t0))return;
@@ -591,7 +627,8 @@
     if(!t)return;const url="https://wa.me/?text="+encodeURIComponent(inviteText(t));
     const w=window.open(url,"_blank","noopener");if(!w)location.href=url; // bloqueur de fenêtres : ouverture dans la page
   }
-  // Lien d'invitation ouvert : la table s'affiche ; en préparation, on s'y inscrit ; en cours, mode spectateur
+  // Lien d'invitation ouvert : la table s'affiche ; en préparation, l'appli demande si l'on joue (10.4.209 : plus
+  // d'inscription automatique à l'ouverture du lien) ; en cours, mode spectateur
   // avec la demande pour rejoindre ; terminée ou supprimée : message.
   async function openFromLink(){
     let id="";try{const u=new URL(location.href);id=u.searchParams.get("table")||"";if(!id)return;u.searchParams.delete("table");history.replaceState(history.state,"",u.pathname+u.search+u.hash);}catch(_e){return;}
@@ -600,7 +637,7 @@
     for(let k=0;k<50&&!tables[id]&&!(tablesLoaded&&k>=5);k++)await new Promise(r=>setTimeout(r,200));
     const t=tables[id];
     if(!t||t.status==="finished"){openId=null;render();alert("Cette partie en ligne est terminée ou n’existe plus.");return;}
-    if(t.status==="waiting"&&!mySeat(t))join(id);
+    if(t.status==="waiting"&&!mySeat(t)){linkAsk=id;render();}
   }
   async function answerJoin(id,accept){
     const t0=tables[id];if(!t0)return;const rid=reqId(t0);let req=null;
@@ -614,7 +651,7 @@
     const seated=!!dst&&!tourTables(t0).some(x=>seatsOf(x).some(s=>s.name===name))&&await tx(dst.id,x=>{
       if(x.status!=="running"||seatsOf(x).some(s=>s.name===name))return false;x.seats=x.seats||{};
       const i=arrivalSeat(x);if(i===undefined)return false;
-      seatArrival(x,i,{name,stack:Number(x.startStack)||20000,late:true});
+      seatArrival(x,i,{name,stack:lateStack(x),late:true});
       x.lastJoin={name,at:srvNow()};
     });
     if(!seated){alert(`${String(name).split(" ")[0]} n’a pas pu être placé : plus de place libre.`);return;}
@@ -648,7 +685,7 @@
   }
   function requestsHtml(t,isHost,mine){
     const out=[],fn=n=>esc(String(n||"").split(" ")[0]);t=rootOf(t)||t;
-    if(isHost&&t.joinRequest)out.push(`<div class="bpt-ol-req"><span><b>${fn(t.joinRequest.name)}</b> demande à rejoindre la partie</span><button type="button" class="is-ok" data-ol-join-ans="1">Accepter</button><button type="button" data-ol-join-ans="0">Refuser</button></div>`);
+    if(isHost&&t.joinRequest)out.push(`<div class="bpt-ol-req"><span><b>${fn(t.joinRequest.name)}</b> demande à rejoindre la partie${joinTarget(t)?` · ${fmt(lateStack(joinTarget(t)))} jetons`:""}</span><button type="button" class="is-ok" data-ol-join-ans="1">Accepter</button><button type="button" data-ol-join-ans="0">Refuser</button></div>`);
     if(isHost&&t.takeoverRequest)out.push(`<div class="bpt-ol-req"><span><b>${fn(t.takeoverRequest.name)}</b> demande à reprendre l’organisation</span><button type="button" class="is-ok" data-ol-take-ans="1">Accepter</button><button type="button" data-ol-take-ans="0">Refuser</button></div>`);
     if(!isHost&&t.takeoverRequest?.name===me()){const left=Math.max(0,Math.ceil((TAKEOVER_MS-(srvNow()-Number(t.takeoverRequest.at||0)))/1000));
       out.push(`<div class="bpt-ol-req is-info"><span>Demande de reprise envoyée${left?` · réponse attendue (<b data-ol-take-left="${t.takeoverRequest.at}">${left}</b> s)`:" · pas de réponse"}</span>${left?"":`<button type="button" class="is-ok" data-ol-take>Forcer la reprise</button>`}</div>`);}
@@ -959,7 +996,7 @@
   const following=()=>listening&&!document.hidden;
   async function heartbeat(){
     const t=openId&&tables[openId];
-    if(!t||t.status==="waiting"||!me()||!following()){if(beatId)releasePresence();return;}
+    if(!t||!me()||!following()){if(beatId)releasePresence();return;}
     if(beatId===t.id&&srvNow()-lastBeat<10000)return;lastBeat=srvNow();beatId=t.id;
     try{const r=(await db()).ref(`${ROOT}/${t.id}/seen/${seenKey(me())}`);await r.set(srvNow());r.onDisconnect().remove();}catch(_e){}
   }
@@ -1439,8 +1476,8 @@
       const chips=inPlate?"":bet?`<em class="bpt-ol-bet">${fmt(bet)}</em>`:won?`<em class="bpt-ol-bet is-won">+${fmt(won)}</em>`:lost?`<em class="bpt-ol-bet is-lost">−${fmt(lost)}</em>`:"";
       const turn=h&&!done&&h.toAct===s.i;
       // Déconnecté : plus de présence récente (appli quittée, écran verrouillé, réseau coupé). Pas pour soi ni les virtuels.
-      const offline=running&&!isMe&&!s.bot&&!out&&!!t.seen&&!seenRecently(t,s.name);
-      const tag=out?'<i class="is-out">éliminé</i>':offline&&!s.away?'<i class="is-offline">déconnecté</i>':s.away?'<i class="is-away">absent</i>':allin?'<i class="is-allin">TAPIS</i>':fold?'<i>couché</i>':"";
+      const offline=(running||t.status==="waiting")&&!isMe&&!s.bot&&!out&&!!t.seen&&!seenRecently(t,s.name);
+      const tag=out?'<i class="is-out">éliminé</i>':offline&&!s.away?`<i class="is-offline">${running?"déconnecté":"pas là"}</i>`:s.away?'<i class="is-away">absent</i>':allin?'<i class="is-allin">TAPIS</i>':fold?'<i>couché</i>':"";
       const badge=!h||done?"":h.dealer===s.i?'<em class="bpt-ol-dealer">D</em>':"";
       const left=turn?Math.max(0,Math.min(TURN_MS,TURN_MS-(srvNow()-Number(h.actionAt||0)))):0;
       const timer=turn?`<span class="bpt-ol-ring" data-ol-turn style="--p:${(100*left/TURN_MS).toFixed(0)}"><b>${Math.ceil(left/1000)}</b></span>`:"";
@@ -1457,7 +1494,7 @@
     const actions=[];
     if(t.status==="waiting"){
       if(mine)actions.push(`<button type="button" data-ol-leave>Me retirer</button>`);
-      else if(seats.length<MAX_REG)actions.push(`<button type="button" class="bpt-ol-primary" data-ol-join>Rejoindre la table</button>`);
+      else if(seats.length<MAX_REG&&linkAsk!==t.id)actions.push(`<button type="button" class="bpt-ol-primary" data-ol-join>Rejoindre la table</button>`);
       actions.push(`<button type="button" data-ol-hide>Quitter</button>`);
       if(seats.length<MAX_REG)actions.push(`<button type="button" class="bpt-ol-wa" data-ol-invite>💬 Inviter sur WhatsApp</button>`);
       if(isHost&&seats.length<MAX_REG)actions.push(`<button type="button" data-ol-bots>${isLocalTest()?"+ 3 virtuels (test)":"🤖 + Virtuel"}</button>`);
@@ -1474,7 +1511,7 @@
     if(myTable)actions.push(`<button type="button" class="bpt-ol-primary" data-ol-open="${esc(myTable.id)}">↩ Ma table · table ${myTable.tour.no}</button>`);
     if(spectator&&running){
       if((rootOf(t)||t).joinRequest?.name===me())actions.push(`<button type="button" disabled>Demande envoyée…</button>`);
-      else if(joinTarget(t))actions.push(`<button type="button" class="bpt-ol-primary" data-ol-join-req>Demander à rejoindre</button>`);
+      else if(joinTarget(t))actions.push(`<button type="button" class="bpt-ol-primary" data-ol-join-req>Demander à rejoindre · ${fmt(lateStack(joinTarget(t)))} jetons</button>`);
     }
     if(spectator)actions.push(`<button type="button" data-ol-quit>Quitter</button>`);
     // Barre d'actions du joueur dont c'est le tour, en deux temps :
@@ -1559,7 +1596,8 @@
       :"";
     const awayNote=mine&&running&&t.seats?.[mine.i]?.away?`<div class="bpt-ol-req is-away"><span><b>Vous êtes absent</b> · vos mains sont jouées automatiquement (check ou couché), les blindes continuent</span><button type="button" class="is-ok" data-ol-back-in>Revenir</button></div>`:"";
     const tourNote=isMulti(t)&&t.status!=="waiting"?tourStripHtml(t):"";
-    const specNote=tourNote+awayNote+(spectator?`<div class="bpt-ol-note is-spectator">👁 Mode spectateur · vous ne jouez pas cette partie${(rootOf(t)||t).joinRefused?.name===me()?" · demande refusée":""}</div>`:"")+requestsHtml(t,isHost,mine);
+    const linkNote=t.status==="waiting"&&!mine&&linkAsk===t.id&&seats.length<MAX_REG?`<div class="bpt-ol-req is-launch"><span><b>Tu joues cette partie ?</b> Tu n’es pas encore inscrit.</span><button type="button" class="is-ok" data-ol-join>Je m’inscris</button><button type="button" data-ol-watch>Je regarde</button></div>`:"";
+    const specNote=linkNote+launchHtml(t)+tourNote+awayNote+(spectator?`<div class="bpt-ol-note is-spectator">👁 Mode spectateur · vous ne jouez pas cette partie${(rootOf(t)||t).joinRefused?.name===me()?" · demande refusée":""}</div>`:"")+requestsHtml(t,isHost,mine);
     const last=t.pausedAt&&t.breakUntil?`<div class="bpt-ol-note is-break">☕ Pause · reprise dans <span data-ol-break-left>${clock((Number(t.breakUntil)-srvNow())/1000)}</span></div>`:h&&!infoBar&&h?.last?.txt?`<div class="bpt-ol-note">${esc(h.last.txt)}${done&&running?` · main suivante dans <span data-ol-next-in>${Math.max(1,Math.ceil((nextHandMs(h)-(srvNow()-Number(h.at||0)))/1000))}</span> s`:""}</div>`:"";
     // Tapis moyen des joueurs encore en jeu (jetons misés dans la main en cours compris), en grosses blindes du niveau.
     const alive=seatsOf(t).filter(s=>!t.out?.[K(s.i)]),chips=alive.reduce((a,s)=>a+(Number(s.stack)||0),0)+(h&&!done?Object.values(h.contrib||{}).reduce((a,x)=>a+(Number(x)||0),0):0);
@@ -1655,7 +1693,10 @@
   const clock=s=>{s=Math.max(0,Math.round(s));return Math.floor(s/60)+":"+String(s%60).padStart(2,"0");};
   let shownLevel=-1,shownOffline="";
   setInterval(()=>{
-    const t=openId&&tables[openId];if(!t||t.status!=="running"||!$("online")?.classList.contains("active"))return;
+    const t=openId&&tables[openId];if(!t||!["running","waiting"].includes(t.status)||!$("online")?.classList.contains("active"))return;
+    // Table en préparation : seule la présence des inscrits évolue (sans interrompre un réglage en cours de saisie).
+    if(t.status==="waiting"){const sig="w"+seatsOf(t).filter(x=>!x.bot&&t.seen&&!seenRecently(t,x.name)).map(x=>x.i).join(",");
+      if(sig!==shownOffline&&!document.activeElement?.closest?.(".bpt-ol-setup")){shownOffline=sig;render();}return;}
     const L=levelAt(t);if(L.index!==shownLevel){shownLevel=L.index;render();return;}
     const offSig=seatsOf(t).filter(x=>!x.bot&&t.seen&&!seenRecently(t,x.name)).map(x=>x.i).join(",");if(offSig!==shownOffline){shownOffline=offSig;render();return;}
     const el=document.querySelector("#bptOnlineBody [data-ol-clock]");if(el)el.textContent=clock(L.left);
@@ -1713,7 +1754,7 @@
     if(on===listening)return;listening=on;
     try{
       const r=await db();
-      if(on){ref=r.ref(ROOT);ref.on("value",snap=>{tables=snap.val()||{};tablesLoaded=true;Object.keys(tables).forEach(k=>seen.add(k));purgeStale(r);
+      if(on){ref=r.ref(ROOT);ref.on("value",snap=>{tables=snap.val()||{};Object.keys(tables).forEach(k=>{if(!tables[k]?.status)delete tables[k];});tablesLoaded=true;Object.keys(tables).forEach(k=>seen.add(k));purgeStale(r);
         // Les signaux de présence (seen) changent toutes les 10 s : ils ne doivent pas redessiner la table (ni relancer les animations).
         const sig=JSON.stringify(Object.values(tables).map(t=>t&&{...t,seen:null}));
         if(sig!==lastSig){lastSig=sig;render();}
@@ -1740,7 +1781,9 @@
       if(g("[data-ol-bots]")){addBots(openId,isLocalTest()?3:1);return;}
       if(g("[data-ol-bot-del]")){removeBot(openId);return;}
       if(g("[data-ol-leave]")){leave(openId);return;}
-      if(g("[data-ol-start]")){start(openId);return;}
+      if(g("[data-ol-start]")){askStart(openId);return;}
+      if((el=g("[data-ol-launch]"))){launchAnswer(openId,el.dataset.olLaunch);return;}
+      if(g("[data-ol-watch]")){linkAsk="";render();return;}
       if((el=g("[data-ol-act]"))){
         if(Date.now()-dockAt<DOCK_GUARD_MS)return; // barre tout juste affichée : touche destinée à l'ancienne barre
         if(el.hasAttribute("data-ol-fold-free")){foldArm=raiseKey;clearTimeout(foldArmTimer);foldArmTimer=setTimeout(()=>{if(foldArm){foldArm="";render();}},3000);render();return;}
@@ -1832,6 +1875,12 @@
         <button type="button" data-ol-invite-join="${esc(myRunning)}">Revenir à la table</button>`;}
       box.hidden=false;return;}
     const w=who&&!$("online")?.classList.contains("active")?waitingTables.find(x=>!skip.includes(x.id)&&!String(x.players||"").split("|").includes(who)):null;
+    // 10.4.209 : place déjà réservée (inscrit) mais table pas à l'écran → rappel pour venir s'asseoir.
+    const mineW=!w&&who&&!$("online")?.classList.contains("active")?waitingTables.find(x=>!skip.includes(x.id)&&String(x.players||"").split("|").includes(who)):null;
+    if(mineW){const key="seat:"+mineW.id;
+      if(box.dataset.key!==key){box.dataset.key=key;box.innerHTML=`<span class="bpt-ol-invite-ico">🃏</span><div><b>La partie en ligne se prépare</b><small>Ta place est réservée</small></div>
+        <button type="button" data-ol-invite-join="${esc(mineW.id)}">Venir à la table</button><button type="button" class="is-close" data-ol-invite-close="${esc(mineW.id)}" aria-label="Ignorer">✕</button>`;}
+      box.hidden=false;return;}
     if(!w){box.hidden=true;return;}
     const n=Number(w.n)||0,key=w.id+":"+n;
     if(box.dataset.key!==key){box.dataset.key=key;
@@ -1917,6 +1966,7 @@
   function openTables(){return Object.values(tables).filter(t=>t&&t.status!=="finished"&&t.status!=="closed"&&!(isMulti(t)&&t.tour.root!==t.id)&&srvNow()-Number(t.createdAt||0)<MAX_AGE_MS).sort((a,b)=>b.createdAt-a.createdAt);}
   window.bptOnline={
     openTables,
+    playedPlan(planId){return Object.values(tables).some(t=>t&&t.planId===planId&&t.status==="finished");},
     me,
     active(){if(myRunning)return {id:myRunning,state:"running"};const w=waitingTables[0];if(w)return {id:w.id,state:"waiting"};return runningIds[0]?{id:runningIds[0],state:"running"}:null;},
     pilot(id){const t=tables[id];return t?pilotName(t):null;},
